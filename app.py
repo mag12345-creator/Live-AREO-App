@@ -10,6 +10,12 @@ def haversine(lat1, lon1, lat2, lon2):
     a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
 
+def safe_num(value):
+    try:
+        return float(value)
+    except Exception:
+        return 0
+
 def get_plane(callsign):
     url = f"https://api.adsb.lol/v2/callsign/{callsign.strip().upper()}"
     response = requests.get(url, timeout=15)
@@ -48,13 +54,13 @@ if st.button("Calculate"):
         st.stop()
     lat_a = plane_a.get("lat")
     lon_a = plane_a.get("lon")
-    alt_a = plane_a.get("alt_baro", 0) * 3.28084 if plane_a.get("alt_baro") is not None else 0
-    speed_a = plane_a.get("gs", 0) * 1.15078 if plane_a.get("gs") is not None else 0
+    alt_a = safe_num(plane_a.get("alt_baro")) * 3.28084
+    speed_a = safe_num(plane_a.get("gs")) * 1.15078
     heading_a = plane_a.get("track")
     lat_b = plane_b.get("lat")
     lon_b = plane_b.get("lon")
-    alt_b = plane_b.get("alt_baro", 0) * 3.28084 if plane_b.get("alt_baro") is not None else 0
-    speed_b = plane_b.get("gs", 0) * 1.15078 if plane_b.get("gs") is not None else 0
+    alt_b = safe_num(plane_b.get("alt_baro")) * 3.28084
+    speed_b = safe_num(plane_b.get("gs")) * 1.15078
     heading_b = plane_b.get("track")
     if lat_a is None or lat_b is None:
         st.error("One plane has no position right now, try 2 planes in the air")
