@@ -32,3 +32,7 @@ if st.button("Calculate"):
         if state[1] is None:
             continue
         if state[1].strip().upper() == callsign_a.strip().upper():
+            dist_a_hyp=(alt_a-targ_alt_a)**2+dist_a**2
+            dist_a_act=math.sqrt(dist_a_hyp)
+            dist_b_hyp=(alt_b-targ_alt_b)**2+dist_b**2
+            dist_b_act=math.sqrt(dist_b_hyp)
