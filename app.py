@@ -106,16 +106,19 @@ if st.button("Calculate"):
         if dist_sea > 250:
             continue
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
-        brg_wp = bearing_to(lat, lon, waypoint_lat, waypoint_lon)
-        err_wp = heading_error(track, brg_wp)
         brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
         err_sea = heading_error(track, brg_sea)
+        brg_wp = bearing_to(lat, lon, waypoint_lat, waypoint_lon)
+        err_wp = heading_error(track, brg_wp)
+        miss_distance = dist_sea * math.sin(math.radians(err_sea))
         on_final = dist_sea < 30 and alt < 10000
-        heading_to_sea = err_sea < 60 or err_wp < 45
-        if not on_final and not heading_to_sea:
-            continue
-        if not on_final and alt < 2000:
-            continue
+        if not on_final:
+            if err_sea > 45:
+                continue
+            if miss_distance > 20:
+                continue
+            if alt < 2000:
+                continue
         eta_sea = (dist_sea / speed) * 60
         rows.append({
             "callsign": cs,
@@ -125,7 +128,9 @@ if st.button("Calculate"):
             "speed": speed,
             "eta": eta_sea,
             "is_target": is_target,
-            "on_final": on_final
+            "on_final": on_final,
+            "miss": miss_distance,
+            "err": err_sea
         })
     rows = sorted(rows, key=lambda x: x["eta"])
     target_row = None
@@ -143,7 +148,7 @@ if st.button("Calculate"):
     for i, r in enumerate(rows[:12]):
         mark = " <-- YOU" if r["is_target"] else ""
         final_mark = " [FINAL]" if r["on_final"] else ""
-        st.text(f"{i+1}. {r['callsign']} - {r['dist_sea']:.1f} NM to SEA, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{final_mark}{mark}")
+        st.text(f"{i+1}. {r['callsign']} - {r['dist_sea']:.1f} NM to SEA, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min, miss {r['miss']:.0f} NM{final_mark}{mark}")
     if target_idx == 0:
         st.success(f"You are #1 in sequence to SEA, no traffic ahead. Maintain speed.")
         st.stop()
