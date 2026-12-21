@@ -173,6 +173,8 @@ if st.button("Calculate"):
         if dist_sea > 250 and dist_wp > 250:
             continue
         if not is_target:
+            if speed <= 130:
+                continue
             if not is_allowed_airliner(cs, plane_type):
                 continue
             if is_between_waypoints(lat, lon):
