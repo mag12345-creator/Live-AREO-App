@@ -1,6 +1,7 @@
 import streamlit as st
 import requests
 import math
+import re
 
 def haversine(lat1, lon1, lat2, lon2):
     R = 3440.065
@@ -40,6 +41,16 @@ def normalize_callsign(raw):
                 return three + rest
     return s
 
+def is_airliner(callsign, plane_type):
+    if not re.match(r"^[A-Z]{3}\d{1,4}[A-Z]?$", callsign):
+        return False
+    if callsign.startswith("N"):
+        return False
+    ga_types = {"C172", "C152", "C182", "PA28", "PA32", "SR22", "BE36", "C208", "PC12", "TBM9", "LJ45", "GLEX", "GLF5", "GLF6", "CL60", "E55P", "C680", "C56X", "P28A", "C77R"}
+    if plane_type and str(plane_type).upper() in ga_types:
+        return False
+    return True
+
 def get_all_planes():
     url = "https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250"
     r = requests.get(url, timeout=10)
@@ -53,6 +64,8 @@ VASHN_LON = -122.433
 VASHN_ALT = 6000
 SEA_LAT = 47.450
 SEA_LON = -122.309
+BFI_LAT = 47.530
+BFI_LON = -122.302
 
 if "ignored" not in st.session_state:
     st.session_state["ignored"] = set()
@@ -110,6 +123,7 @@ if st.button("Calculate"):
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
         track = safe_num(p.get("track"))
+        plane_type = p.get("t", "") or p.get("type", "")
         is_target = cs == target_norm
         is_forced = cs in force_set
         if is_target and speed < 80:
@@ -117,9 +131,19 @@ if st.button("Calculate"):
         if not is_target and not is_forced:
             if speed < 200:
                 continue
+            if not is_airliner(cs, plane_type):
+                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         if dist_sea > 250:
             continue
+        dist_bfi = haversine(lat, lon, BFI_LAT, BFI_LON)
+        if not is_target and not is_forced and dist_bfi < 20 and dist_bfi < dist_sea - 3:
+            brg_bfi = bearing_to(lat, lon, BFI_LAT, BFI_LON)
+            err_bfi = heading_error(track, brg_bfi)
+            brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
+            err_sea = heading_error(track, brg_sea)
+            if err_bfi < err_sea:
+                continue
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
         err_sea = heading_error(track, brg_sea)
@@ -131,7 +155,7 @@ if st.button("Calculate"):
             if miss > 60:
                 continue
         eta = (dist_sea / speed) * 60 if speed > 0 else 999
-        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "forced": is_forced, "on_final": on_final, "err": err_sea, "miss": miss})
+        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "forced": is_forced, "on_final": on_final, "err": err_sea, "miss": miss, "type": plane_type})
     st.session_state["rows"] = rows
     st.session_state["target_norm"] = target_norm
     st.session_state["waypoint_name"] = waypoint_name
@@ -158,12 +182,12 @@ if st.session_state["rows"]:
             st.rerun()
     else:
         st.info(f"{target_norm}: {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
-        st.subheader("Sequence to SEA - tap X to remove")
+        st.subheader("Sequence to SEA - airliners only - tap X to remove")
         for i, r in enumerate(rows[:15]):
             col1, col2 = st.columns([5, 1])
             with col1:
                 mark = " <-- YOU" if r["is_target"] else ""
-                st.text(f"{i+1}. {r['callsign']} - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min, err {r['err']:.0f}deg miss {r['miss']:.0f}NM{mark}")
+                st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
             with col2:
                 if not r["is_target"]:
                     if st.button("X", key=f"x_{r['callsign']}"):
