@@ -10,6 +10,20 @@ def haversine(lat1, lon1, lat2, lon2):
     a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
 
+def bearing_to(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(math.radians, [lat1, lon1, lat2, lon2])
+    dlon = lon2 - lon1
+    x = math.sin(dlon) * math.cos(lat2)
+    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
+    brg = math.degrees(math.atan2(x, y))
+    return (brg + 360) % 360
+
+def heading_error(track, brg):
+    diff = abs(track - brg)
+    if diff > 180:
+        diff = 360 - diff
+    return diff
+
 def safe_num(value):
     try:
         return float(value)
@@ -72,17 +86,20 @@ if st.button("Calculate"):
     if target_plane is None:
         st.error(f"Could not find {callsign} near Seattle - check it is in the air")
         st.stop()
-    target_heading = safe_num(target_plane.get("track"))
-    if 135 <= target_heading <= 225:
-        waypoint_lat = GRIFY_LAT
-        waypoint_lon = GRIFY_LON
-        waypoint_name = "GRIFY"
-        waypoint_alt = GRIFY_ALT
+    target_lat = target_plane.get("lat")
+    target_lon = target_plane.get("lon")
+    target_track = safe_num(target_plane.get("track"))
+    if target_lat is None or target_lon is None:
+        st.error("Your plane has no position right now")
+        st.stop()
+    brg_grify = bearing_to(target_lat, target_lon, GRIFY_LAT, GRIFY_LON)
+    brg_vashn = bearing_to(target_lat, target_lon, VASHN_LAT, VASHN_LON)
+    err_grify = heading_error(target_track, brg_grify)
+    err_vashn = heading_error(target_track, brg_vashn)
+    if err_grify < err_vashn:
+        waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT
     else:
-        waypoint_lat = VASHN_LAT
-        waypoint_lon = VASHN_LON
-        waypoint_name = "VASHN"
-        waypoint_alt = VASHN_ALT
+        waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = VASHN_LAT, VASHN_LON, "VASHN", VASHN_ALT
     rows = []
     for p in all_planes:
         cs = str(p.get("flight", "")).strip().upper()
@@ -94,16 +111,14 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
-        heading = safe_num(p.get("track"))
+        track = safe_num(p.get("track"))
         if speed < 100 or alt < 3000:
             continue
-        if 135 <= heading <= 225:
-            w_lat, w_lon, w_name = GRIFY_LAT, GRIFY_LON, "GRIFY"
-        else:
-            w_lat, w_lon, w_name = VASHN_LAT, VASHN_LON, "VASHN"
-        if w_name != waypoint_name:
+        brg_to_target_waypoint = bearing_to(lat, lon, waypoint_lat, waypoint_lon)
+        err = heading_error(track, brg_to_target_waypoint)
+        if err > 45:
             continue
-        dist = haversine(lat, lon, w_lat, w_lon)
+        dist = haversine(lat, lon, waypoint_lat, waypoint_lon)
         if dist > 250:
             continue
         eta_min = (dist / speed) * 60
@@ -124,7 +139,7 @@ if st.button("Calculate"):
             target_idx = i
             break
     if target_row is None:
-        st.error("Your plane was found but is not heading to GRIFY or VASHN")
+        st.error(f"Your plane is not pointing at {waypoint_name} within 45 degrees - it may not be going to SEA")
         st.stop()
     st.info(f"{target_norm}: {target_row['dist']:.1f} NM to {waypoint_name}, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
     st.subheader(f"Sequence to {waypoint_name} - closest ETA first")
@@ -138,13 +153,11 @@ if st.button("Calculate"):
     st.info(f"Traffic ahead of you: {leader['callsign']} - {leader['dist']:.1f} NM, {leader['speed']:.0f} kts, ETA {leader['eta']:.1f} min")
     time_gap_min = (spacing / leader["speed"]) * 60
     desired_eta = leader["eta"] + time_gap_min
-    required_speed = target_row["dist"] / (desired_eta / 60)
     dist_target_hyp = (target_row["dist"] ** 2) + ((target_row["alt"] / 6076 - waypoint_alt / 6076) ** 2)
     dist_target_act = math.sqrt(dist_target_hyp)
     required_speed_act = dist_target_act / (desired_eta / 60)
     if required_speed_act > 453:
         st.warning(f"You are too close behind {leader['callsign']} to fix with speed alone. You will need vectors / S-turns.")
-        st.warning(f"Even at max 453 kts you would still arrive too early.")
     else:
         st.success(f"Fly at {required_speed_act:.0f} knots to maintain {spacing} NM behind {leader['callsign']}")
     st.success(f"You arrive in {target_row['eta']:.1f} min, {leader['callsign']} arrives in {leader['eta']:.1f} min, desired gap is {time_gap_min:.1f} min")
