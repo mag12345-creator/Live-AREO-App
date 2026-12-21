@@ -25,7 +25,7 @@ spacing = st.number_input("Spacing Needed (NM)", value=5.0)
 total_trip_length = st.number_input("Total Trip Length (NM)", value=400.0)
 
 if st.button("Calculate"):
-        data = None
+    data = None
     for attempt in range(3):
         try:
             response = requests.get("https://opensky-network.org/api/states/all?lamin=45&lamax=49&lomin=-124&lomax=-117", timeout=30)
