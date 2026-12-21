@@ -97,7 +97,10 @@ if st.button("Calculate"):
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
         track = safe_num(p.get("track"))
-        if speed < 80:
+        is_target = cs == target_norm
+        if speed < 200 and not is_target:
+            continue
+        if speed < 80 and is_target:
             continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         if dist_sea > 250:
@@ -121,7 +124,7 @@ if st.button("Calculate"):
             "alt": alt,
             "speed": speed,
             "eta": eta_sea,
-            "is_target": cs == target_norm,
+            "is_target": is_target,
             "on_final": on_final
         })
     rows = sorted(rows, key=lambda x: x["eta"])
