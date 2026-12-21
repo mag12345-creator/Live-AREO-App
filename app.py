@@ -16,8 +16,28 @@ def safe_num(value):
     except Exception:
         return 0
 
+def normalize_callsign(raw):
+    s = raw.strip().upper()
+    mapping = {
+        "AS": "ASA",
+        "AA": "AAL",
+        "DL": "DAL",
+        "UA": "UAL",
+        "WN": "SWA",
+        "B6": "JBU",
+        "NK": "NKS",
+        "F9": "FFT",
+        "HA": "HAL",
+    }
+    for two, three in mapping.items():
+        if s.startswith(two) and not s.startswith(three):
+            rest = s[len(two):]
+            if rest.isdigit():
+                return three + rest
+    return s
+
 def get_plane(callsign):
-    url = f"https://api.adsb.lol/v2/callsign/{callsign.strip().upper()}"
+    url = f"https://api.adsb.lol/v2/callsign/{normalize_callsign(callsign)}"
     response = requests.get(url, timeout=15)
     data = response.json()
     planes = data.get("ac", [])
@@ -47,20 +67,20 @@ if st.button("Calculate"):
         st.error("Could not reach adsb.lol, press Calculate again")
         st.stop()
     if plane_a is None:
-        st.error(f"Could not find {callsign_a}")
+        st.error(f"Could not find {callsign_a} - check it is in the air right now")
         st.stop()
     if plane_b is None:
-        st.error(f"Could not find {callsign_b}")
+        st.error(f"Could not find {callsign_b} - check it is in the air right now")
         st.stop()
     lat_a = plane_a.get("lat")
     lon_a = plane_a.get("lon")
-    alt_a = safe_num(plane_a.get("alt_baro")) * 3.28084
-    speed_a = safe_num(plane_a.get("gs")) * 1.15078
+    alt_a = safe_num(plane_a.get("alt_baro"))
+    speed_a = safe_num(plane_a.get("gs"))
     heading_a = plane_a.get("track")
     lat_b = plane_b.get("lat")
     lon_b = plane_b.get("lon")
-    alt_b = safe_num(plane_b.get("alt_baro")) * 3.28084
-    speed_b = safe_num(plane_b.get("gs")) * 1.15078
+    alt_b = safe_num(plane_b.get("alt_baro"))
+    speed_b = safe_num(plane_b.get("gs"))
     heading_b = plane_b.get("track")
     if lat_a is None or lat_b is None:
         st.error("One plane has no position right now, try 2 planes in the air")
@@ -97,7 +117,7 @@ if st.button("Calculate"):
     time_a = (dist_a_act / speed_a) * 60
     vector_slot = (dist_b - dist_a) / spacing
     vector_slot_actual = round(vector_slot)
-    if vector_slot_actual == 0:
+    if vector_slot_actual <= 0:
         vector_slot_actual = 1
     ideal_dist_b = dist_a + vector_slot_actual * spacing
     slot_accuracy = abs(dist_b - ideal_dist_b)
