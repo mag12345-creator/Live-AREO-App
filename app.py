@@ -1,7 +1,7 @@
 import streamlit as st
 import requests
 import math
-import time
+from concurrent.futures import ThreadPoolExecutor
 
 def haversine(lat1, lon1, lat2, lon2):
     R = 3440.065
@@ -47,24 +47,30 @@ def get_all_planes():
     data = response.json()
     return data.get("ac", [])
 
-def get_sea_arrivals():
-    now = int(time.time())
-    begin = now - 3600
-    end = now + 3 * 3600
-    url = f"https://opensky-network.org/api/flights/arrival?airport=KSEA&begin={begin}&end={end}"
-    response = requests.get(url, timeout=20)
-    if response.status_code != 200:
-        return None
-    flights = response.json()
-    sea_callsigns = set()
-    for f in flights:
-        cs = str(f.get("callsign", "")).strip().upper()
-        if cs:
-            sea_callsigns.add(cs)
-        icao = str(f.get("icao24", "")).strip().lower()
-        if icao:
-            sea_callsigns.add(icao)
-    return sea_callsigns
+def get_dest_one(callsign):
+    try:
+        r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=5)
+        if r.status_code != 200:
+            return (callsign, None)
+        data = r.json()
+        route = data.get("response", {}).get("flightroute", {})
+        dest = route.get("destination", {})
+        dest_iata = dest.get("iata_code", "")
+        dest_icao = dest.get("icao_code", "")
+        return (callsign, dest_iata or dest_icao)
+    except Exception:
+        return (callsign, None)
+
+def get_dests_parallel(callsigns):
+    if "route_cache" not in st.session_state:
+        st.session_state["route_cache"] = {}
+    cache = st.session_state["route_cache"]
+    to_fetch = [cs for cs in callsigns if cs not in cache]
+    if to_fetch:
+        with ThreadPoolExecutor(max_workers=20) as ex:
+            for cs, dest in ex.map(get_dest_one, to_fetch):
+                cache[cs] = dest
+    return cache
 
 GRIFY_LAT = 47.769
 GRIFY_LON = -122.402
@@ -92,14 +98,6 @@ if st.button("Calculate"):
     except Exception:
         st.error("Could not reach adsb.lol, press Calculate again")
         st.stop()
-    try:
-        sea_arrivals = get_sea_arrivals()
-    except Exception:
-        sea_arrivals = None
-    if sea_arrivals is None:
-        st.warning("OpenSky arrivals lookup failed, falling back to heading filter")
-    else:
-        st.info(f"OpenSky says {len(sea_arrivals)} flights are arriving KSEA in this window")
     target_norm = normalize_callsign(callsign)
     force_set = set()
     for part in force_include_text.split(","):
@@ -130,8 +128,21 @@ if st.button("Calculate"):
             waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT
         else:
             waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = VASHN_LAT, VASHN_LON, "VASHN", VASHN_ALT
+    candidates = []
+    for p in all_planes:
+        cs = str(p.get("flight", "")).strip().upper()
+        if not cs:
+            continue
+        lat = p.get("lat")
+        lon = p.get("lon")
+        if lat is None or lon is None:
+            continue
+        if haversine(lat, lon, SEA_LAT, SEA_LON) > 250:
+            continue
+        candidates.append(cs)
+    dest_map = get_dests_parallel(list(set(candidates)))
     rows = []
-    dropped_not_sea = 0
+    dropped = 0
     for p in all_planes:
         cs = str(p.get("flight", "")).strip().upper()
         if not cs:
@@ -142,28 +153,25 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
-        track = safe_num(p.get("track"))
         is_target = cs == target_norm
         is_forced = cs in force_set
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         if dist_sea > 250:
             continue
-        if sea_arrivals is not None and not is_target and not is_forced:
-            icao = str(p.get("hex", "")).strip().lower()
-            if cs not in sea_arrivals and icao not in sea_arrivals:
-                dropped_not_sea += 1
-                continue
-        dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         if not is_target and not is_forced:
+            dest = dest_map.get(cs)
+            if dest is not None and dest not in ("SEA", "KSEA"):
+                dropped += 1
+                continue
             if speed < 200:
                 continue
         if is_target and speed < 80:
             continue
+        dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         eta_sea = (dist_sea / speed) * 60 if speed > 0 else 999
         on_final = dist_sea < 30 and alt < 10000
-        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta_sea, "is_target": is_target, "on_final": on_final, "forced": is_forced})
-    if sea_arrivals is not None:
-        st.info(f"Dropped {dropped_not_sea} planes that OpenSky says are NOT going to KSEA")
+        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta_sea, "is_target": is_target, "on_final": on_final, "forced": is_forced, "dest": dest_map.get(cs, "?")})
+    st.info(f"adsbdb: dropped {dropped} planes not going to SEA, kept {len(rows)}")
     st.session_state["rows"] = rows
     st.session_state["target_norm"] = target_norm
     st.session_state["waypoint_name"] = waypoint_name
@@ -197,7 +205,7 @@ if st.session_state["rows"]:
                 mark = " <-- YOU" if r["is_target"] else ""
                 final_mark = " [FINAL]" if r["on_final"] else ""
                 forced_mark = " [FORCED IN]" if r.get("forced") else ""
-                st.text(f"{i+1}. {r['callsign']} - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{final_mark}{forced_mark}{mark}")
+                st.text(f"{i+1}. {r['callsign']} -> {r.get('dest','?')} - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{final_mark}{forced_mark}{mark}")
             with col2:
                 if not r["is_target"]:
                     if st.button("X", key=f"x_{r['callsign']}"):
