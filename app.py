@@ -12,11 +12,17 @@ def haversine(lat1, lon1, lat2, lon2):
 
 GRIFY_LAT = 47.769
 GRIFY_LON = -122.402
+GRIFY_ALT = 6000
+GRIFY_SPEED = 210
 VASHN_LAT = 47.841
 VASHN_LON = -122.433
+VASHN_ALT = 6000
+VASHN_SPEED = 210
 
 callsign_a = st.text_input("First Aircraft Callsign")
 callsign_b = st.text_input("Second Aircraft Callsign")
+spacing = st.number_input("Spacing Needed (NM)", value=5.0)
+total_trip_length = st.number_input("Total Trip Length (NM)", value=400.0)
 
 if st.button("Calculate"):
     data = requests.get("https://opensky-network.org/api/states/all?lamin=45&lamax=49&lomin=-124&lomax=-117").json()
@@ -26,25 +32,3 @@ if st.button("Calculate"):
         if state[1] is None:
             continue
         if state[1].strip().upper() == callsign_a.strip().upper():
-            plane_a = state
-        if state[1].strip().upper() == callsign_b.strip().upper():
-            plane_b = state
-    if plane_a is None:
-        st.error("Could not find first aircraft")
-    elif plane_b is None:
-        st.error("Could not find second aircraft")
-    else:
-        lat_a = plane_a[6]
-        lon_a = plane_a[5]
-        lat_b = plane_b[6]
-        lon_b = plane_b[5]
-        heading_a = plane_a[10]
-        heading_b = plane_b[10]
-        if heading_a is not None and 135 <= heading_a <= 225:
-            dist_a = haversine(lat_a, lon_a, GRIFY_LAT, GRIFY_LON)
-        else:
-            dist_a = haversine(lat_a, lon_a, VASHN_LAT, VASHN_LON)
-        if heading_b is not None and 135 <= heading_b <= 225:
-            dist_b = haversine(lat_b, lon_b, GRIFY_LAT, GRIFY_LON)
-        else:
-            dist_b = haversine(lat_b, lon_b, VASHN_LAT, VASHN_LON)
