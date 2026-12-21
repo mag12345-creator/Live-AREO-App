@@ -119,7 +119,6 @@ if st.button("Calculate"):
         target_alt_a, target_alt_b = target_alt_b, target_alt_a
         target_speed_a, target_speed_b = target_speed_b, target_speed_a
         waypoint_a, waypoint_b = waypoint_b, waypoint_a
-        st.warning(f"Swapped order - {callsign_a} is actually ahead, so it is now the leader")
     st.info(f"{callsign_a}: {dist_a:.1f} NM to {waypoint_a}, {alt_a:.0f} ft, {speed_a:.0f} kts, target {target_alt_a} ft at {target_speed_a} kts")
     st.info(f"{callsign_b}: {dist_b:.1f} NM to {waypoint_b}, {alt_b:.0f} ft, {speed_b:.0f} kts, target {target_alt_b} ft at {target_speed_b} kts")
     dist_a_hyp = (dist_a ** 2) + ((alt_a / 6076 - target_alt_a / 6076) ** 2)
