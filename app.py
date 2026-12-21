@@ -1,5 +1,6 @@
 import streamlit as st
 import requests
+import math
 def haversine(lat1, lon1, lat2, lon2):
     R = 3440.065
     lat1, lon1, lat2, lon2 = map(math.radians, [lat1, lon1, lat2, lon2])
@@ -18,8 +19,8 @@ callsign_b = st.text_input("Second Aircraft Callsign")
 
 if st.button("Calculate"):
     data = requests.get("https://opensky-network.org/api/states/all?lamin=45&lamax=49&lomin=-124&lomax=-117").json()
-    callsign_a = None
-    callsign_b = None
+    plane_a = None
+    plane_b = None
     for state in data["states"]:
         if state[1] is None:
             continue
@@ -32,12 +33,12 @@ if st.button("Calculate"):
     elif plane_b is None:
         st.error("Could not find second aircraft")
     else:
-        lat_a = callsign_a[6]
-        lon_a = callsign_a[5]
-        lat_b = callsign_b[6]
-        lon_b = callsign_b[5]
-        heading_a = callsign_a[10]
-        heading_b = callsign_b[10]
+        lat_a = plane_a[6]
+        lon_a = plane_a[5]
+        lat_b = plane_b[6]
+        lon_b = plane_b[5]
+        heading_a = plane_a[10]
+        heading_b = plane_b[10]
         if heading_a is not None and 135 <= heading_a <= 225:
             dist_a = haversine(lat_a, lon_a, GRIFY_LAT, GRIFY_LON)
         else:
