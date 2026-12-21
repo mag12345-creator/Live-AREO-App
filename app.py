@@ -1,7 +1,6 @@
 import streamlit as st
 import requests
 import math
-from concurrent.futures import ThreadPoolExecutor
 
 def haversine(lat1, lon1, lat2, lon2):
     R = 3440.065
@@ -43,34 +42,8 @@ def normalize_callsign(raw):
 
 def get_all_planes():
     url = "https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250"
-    response = requests.get(url, timeout=20)
-    data = response.json()
-    return data.get("ac", [])
-
-def get_dest_one(callsign):
-    try:
-        r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=5)
-        if r.status_code != 200:
-            return (callsign, None)
-        data = r.json()
-        route = data.get("response", {}).get("flightroute", {})
-        dest = route.get("destination", {})
-        dest_iata = dest.get("iata_code", "")
-        dest_icao = dest.get("icao_code", "")
-        return (callsign, dest_iata or dest_icao)
-    except Exception:
-        return (callsign, None)
-
-def get_dests_parallel(callsigns):
-    if "route_cache" not in st.session_state:
-        st.session_state["route_cache"] = {}
-    cache = st.session_state["route_cache"]
-    to_fetch = [cs for cs in callsigns if cs not in cache]
-    if to_fetch:
-        with ThreadPoolExecutor(max_workers=20) as ex:
-            for cs, dest in ex.map(get_dest_one, to_fetch):
-                cache[cs] = dest
-    return cache
+    r = requests.get(url, timeout=10)
+    return r.json().get("ac", [])
 
 GRIFY_LAT = 47.769
 GRIFY_LON = -122.402
@@ -89,7 +62,6 @@ if "rows" not in st.session_state:
 callsign = st.text_input("Your Aircraft Callsign")
 force_include_text = st.text_input("This aircraft IS going to SEA - force it back in (ex: ASA123)")
 spacing = st.number_input("Spacing Needed (NM)", value=5.0)
-total_trip_length = st.number_input("Total Trip Length (NM)", value=400.0)
 
 if st.button("Calculate"):
     st.session_state["ignored"] = set()
@@ -109,7 +81,7 @@ if st.button("Calculate"):
             target_plane = p
             break
     if target_plane is None:
-        st.error(f"Could not find {callsign} near Seattle - it may still be more than 250 NM out")
+        st.error(f"Could not find {callsign} - found {len(all_planes)} planes within 250 NM")
         st.stop()
     t_lat = target_plane.get("lat")
     t_lon = target_plane.get("lon")
@@ -122,27 +94,11 @@ if st.button("Calculate"):
     else:
         brg_g = bearing_to(t_lat, t_lon, GRIFY_LAT, GRIFY_LON)
         brg_v = bearing_to(t_lat, t_lon, VASHN_LAT, VASHN_LON)
-        err_g = heading_error(t_track, brg_g)
-        err_v = heading_error(t_track, brg_v)
-        if err_g < err_v:
+        if heading_error(t_track, brg_g) < heading_error(t_track, brg_v):
             waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT
         else:
             waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = VASHN_LAT, VASHN_LON, "VASHN", VASHN_ALT
-    candidates = []
-    for p in all_planes:
-        cs = str(p.get("flight", "")).strip().upper()
-        if not cs:
-            continue
-        lat = p.get("lat")
-        lon = p.get("lon")
-        if lat is None or lon is None:
-            continue
-        if haversine(lat, lon, SEA_LAT, SEA_LON) > 250:
-            continue
-        candidates.append(cs)
-    dest_map = get_dests_parallel(list(set(candidates)))
     rows = []
-    dropped = 0
     for p in all_planes:
         cs = str(p.get("flight", "")).strip().upper()
         if not cs:
@@ -153,25 +109,29 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
+        track = safe_num(p.get("track"))
         is_target = cs == target_norm
         is_forced = cs in force_set
+        if is_target and speed < 80:
+            continue
+        if not is_target and not is_forced:
+            if speed < 200:
+                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         if dist_sea > 250:
             continue
-        if not is_target and not is_forced:
-            dest = dest_map.get(cs)
-            if dest is not None and dest not in ("SEA", "KSEA"):
-                dropped += 1
-                continue
-            if speed < 200:
-                continue
-        if is_target and speed < 80:
-            continue
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
-        eta_sea = (dist_sea / speed) * 60 if speed > 0 else 999
+        brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
+        err_sea = heading_error(track, brg_sea)
+        miss = dist_sea * math.sin(math.radians(err_sea))
         on_final = dist_sea < 30 and alt < 10000
-        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta_sea, "is_target": is_target, "on_final": on_final, "forced": is_forced, "dest": dest_map.get(cs, "?")})
-    st.info(f"adsbdb: dropped {dropped} planes not going to SEA, kept {len(rows)}")
+        if not is_target and not is_forced and not on_final:
+            if err_sea > 90:
+                continue
+            if miss > 60:
+                continue
+        eta = (dist_sea / speed) * 60 if speed > 0 else 999
+        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "forced": is_forced, "on_final": on_final, "err": err_sea, "miss": miss})
     st.session_state["rows"] = rows
     st.session_state["target_norm"] = target_norm
     st.session_state["waypoint_name"] = waypoint_name
@@ -192,41 +152,36 @@ if st.session_state["rows"]:
             target_idx = i
             break
     if target_row is None:
-        st.error("Your plane was X'd out - tap Undo to bring it back")
-        if st.button("Undo - bring back X'd out aircraft"):
+        st.error("Your plane was X'd out - tap Undo")
+        if st.button("Undo"):
             st.session_state["ignored"] = set()
             st.rerun()
     else:
-        st.info(f"{target_norm}: {target_row['dist_sea']:.1f} NM to SEA, {target_row['dist_wp']:.1f} NM to {waypoint_name}, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA to SEA {target_row['eta']:.1f} min")
+        st.info(f"{target_norm}: {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
         st.subheader("Sequence to SEA - tap X to remove")
         for i, r in enumerate(rows[:15]):
             col1, col2 = st.columns([5, 1])
             with col1:
                 mark = " <-- YOU" if r["is_target"] else ""
-                final_mark = " [FINAL]" if r["on_final"] else ""
-                forced_mark = " [FORCED IN]" if r.get("forced") else ""
-                st.text(f"{i+1}. {r['callsign']} -> {r.get('dest','?')} - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{final_mark}{forced_mark}{mark}")
+                st.text(f"{i+1}. {r['callsign']} - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min, err {r['err']:.0f}deg miss {r['miss']:.0f}NM{mark}")
             with col2:
                 if not r["is_target"]:
                     if st.button("X", key=f"x_{r['callsign']}"):
                         st.session_state["ignored"].add(r["callsign"])
                         st.rerun()
         if target_idx == 0:
-            st.success(f"You are #1 in sequence to SEA, no traffic ahead. Maintain speed.")
+            st.success(f"You are #1, no traffic ahead.")
         else:
             leader = rows[target_idx - 1]
-            st.info(f"Traffic directly ahead of you: {leader['callsign']} - {leader['dist_sea']:.1f} NM to SEA, {leader['speed']:.0f} kts, ETA {leader['eta']:.1f} min")
-            time_gap_min = (spacing / leader["speed"]) * 60
-            desired_eta = leader["eta"] + time_gap_min
-            required_speed = target_row["dist_sea"] / (desired_eta / 60)
-            if required_speed > 453:
-                st.warning(f"You are too close behind {leader['callsign']} to fix with speed alone. You will need vectors / S-turns.")
+            st.info(f"Ahead: {leader['callsign']} - {leader['dist_sea']:.1f} NM, ETA {leader['eta']:.1f} min")
+            time_gap = (spacing / leader["speed"]) * 60
+            desired_eta = leader["eta"] + time_gap
+            req = target_row["dist_sea"] / (desired_eta / 60)
+            if req > 453:
+                st.warning(f"Too close behind {leader['callsign']} for speed alone, need vectors.")
             else:
-                st.success(f"Fly at {required_speed:.0f} knots to maintain {spacing} NM behind {leader['callsign']}")
-            st.success(f"You arrive SEA in {target_row['eta']:.1f} min, {leader['callsign']} arrives in {leader['eta']:.1f} min, desired gap is {time_gap_min:.1f} min")
-            required_fpm = (target_row["alt"] - waypoint_alt) / max(1, desired_eta - (target_row["dist_sea"] - target_row["dist_wp"]) / max(1, target_row["speed"]) * 60)
-            st.success(f"Required FPM to make {waypoint_name} at {waypoint_alt} ft: {required_fpm:,.0f} FPM")
+                st.success(f"Fly at {req:.0f} kts to stay {spacing} NM behind {leader['callsign']}")
         if ignored:
-            if st.button("Undo - bring back X'd out aircraft"):
+            if st.button("Undo - bring back X'd out"):
                 st.session_state["ignored"] = set()
                 st.rerun()
