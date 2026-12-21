@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 st.markdown("<style>input{text-transform:uppercase}</style>", unsafe_allow_html=True)
 
@@ -46,28 +47,18 @@ def normalize_callsign(raw):
 def is_allowed_airliner(callsign, plane_type):
     if not re.match(r"^[A-Z]{3}\d{1,4}[A-Z]?$", callsign):
         return False
-    if callsign.startswith("N"):
-        return False
     t = str(plane_type).upper().strip()
     if not t:
         return True
-    if t in ("E75L", "E175", "E75", "EMB175", "E75S"):
+    if t in ("E75L", "E175", "E75", "E75S"):
         return True
-    if t.startswith("E17") or t.startswith("E13") or t.startswith("E14") or t.startswith("E19"):
-        return False
-    if t.startswith("CRJ") or t.startswith("CR9") or t.startswith("CR7") or t.startswith("CR2"):
-        return False
-    if t.startswith("GLF") or t.startswith("GLEX") or t.startswith("GL5") or t.startswith("GL6") or t.startswith("GL7"):
-        return False
-    if t.startswith("CL6") or t.startswith("CL3") or t.startswith("LJ") or t.startswith("C68") or t.startswith("C56") or t.startswith("C55") or t.startswith("E55") or t.startswith("FA") or t.startswith("H25"):
-        return False
-    if t.startswith("C17") or t.startswith("C18") or t.startswith("C20") or t.startswith("PA") or t.startswith("SR2") or t.startswith("BE") or t.startswith("PC1") or t.startswith("TBM") or t.startswith("P28"):
-        return False
-    allowed_prefixes = ("B73", "B74", "B75", "B76", "B77", "B78", "A319", "A320", "A321", "A330", "A340", "A350", "A380", "A22")
-    for prefix in allowed_prefixes:
-        if t.startswith(prefix):
-            return True
-    if t in ("B738", "B739", "B737", "A320", "A321", "E75L"):
+    banned = ("E170", "E135", "E140", "E145", "E190", "E195", "CRJ", "CR2", "CR7", "CR9", "GLF", "GLEX", "GL5", "GL6", "GL7", "CL6", "CL3", "LJ", "C68", "C56", "C55", "E55", "FA", "H25", "C17", "C18", "C20", "PA", "SR2", "BE", "PC1", "TBM", "P28")
+    for b in banned:
+        if t.startswith(b):
+            return False
+    if t.startswith("B7") or t.startswith("B38") or t.startswith("B39") or t.startswith("B37"):
+        return True
+    if t.startswith("A31") or t.startswith("A32") or t.startswith("A33") or t.startswith("A34") or t.startswith("A35") or t.startswith("A38") or t.startswith("A19") or t.startswith("A20") or t.startswith("A21") or t.startswith("A22"):
         return True
     return False
 
@@ -75,6 +66,27 @@ def get_all_planes():
     url = "https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250"
     r = requests.get(url, timeout=10)
     return r.json().get("ac", [])
+
+def get_dest_one(callsign):
+    try:
+        r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=3)
+        if r.status_code != 200:
+            return (callsign, None)
+        data = r.json()
+        route = data.get("response", {}).get("flightroute", {})
+        dest = route.get("destination", {})
+        return (callsign, dest.get("iata_code", "") or dest.get("icao_code", ""))
+    except Exception:
+        return (callsign, None)
+
+def get_dests_all(callsigns):
+    out = {}
+    if not callsigns:
+        return out
+    with ThreadPoolExecutor(max_workers=30) as ex:
+        for cs, dest in ex.map(get_dest_one, callsigns):
+            out[cs] = dest
+    return out
 
 GRIFY_LAT = 47.769
 GRIFY_LON = -122.402
@@ -120,7 +132,7 @@ if st.button("Calculate"):
             waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT
         else:
             waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt = VASHN_LAT, VASHN_LON, "VASHN", VASHN_ALT
-    rows = []
+    prelim = []
     for p in all_planes:
         cs = str(p.get("flight", "")).strip().upper()
         if not cs:
@@ -149,8 +161,7 @@ if st.button("Calculate"):
             brg_bfi = bearing_to(lat, lon, BFI_LAT, BFI_LON)
             err_bfi = heading_error(track, brg_bfi)
             brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
-            err_sea_tmp = heading_error(track, brg_sea)
-            if err_bfi < err_sea_tmp:
+            if err_bfi < heading_error(track, brg_sea):
                 continue
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
@@ -163,8 +174,21 @@ if st.button("Calculate"):
             if miss > 60:
                 continue
         eta = (dist_sea / speed) * 60 if speed > 0 else 999
-        rows.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "on_final": on_final, "type": plane_type})
-    rows = sorted(rows, key=lambda x: x["eta"])
+        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "on_final": on_final, "type": plane_type})
+    check_callsigns = [r["callsign"] for r in prelim if not r["is_target"]]
+    dest_map = get_dests_all(check_callsigns)
+    rows = []
+    for r in prelim:
+        if r["is_target"]:
+            r["dest"] = "SEA"
+            rows.append(r)
+            continue
+        dest = dest_map.get(r["callsign"])
+        if dest not in ("SEA", "KSEA"):
+            continue
+        r["dest"] = dest
+        rows.append(r)
+    rows = sorted(rows, key=lambda x: x["dist_sea"])
     target_row = None
     target_idx = -1
     for i, r in enumerate(rows):
@@ -175,16 +199,17 @@ if st.button("Calculate"):
     if target_row is None:
         st.error("Your plane is not in the sequence")
         st.stop()
-    st.info(f"{target_norm}: {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
-    st.subheader("Sequence to SEA - mainline airliners only")
+    st.info(f"{target_norm}: #{target_idx+1} in line, {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts")
+    st.subheader("Sequence to SEA - sorted by DISTANCE, ONLY SEA arrivals")
     for i, r in enumerate(rows[:15]):
         mark = " <-- YOU" if r["is_target"] else ""
-        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
+        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] -> SEA - {r['dist_sea']:.1f} NM, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
     if target_idx == 0:
         st.success(f"You are #1, no traffic ahead.")
     else:
         leader = rows[target_idx - 1]
-        st.info(f"Ahead: {leader['callsign']} - {leader['dist_sea']:.1f} NM, ETA {leader['eta']:.1f} min")
+        st.info(f"Ahead of you: {leader['callsign']} -> SEA - {leader['dist_sea']:.1f} NM, {leader['speed']:.0f} kts")
+        st.info(f"Gap to leader: {target_row['dist_sea'] - leader['dist_sea']:.1f} NM, need {spacing} NM")
         time_gap = (spacing / leader["speed"]) * 60
         desired_eta = leader["eta"] + time_gap
         req = target_row["dist_sea"] / (desired_eta / 60)
