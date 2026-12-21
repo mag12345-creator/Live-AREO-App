@@ -108,6 +108,18 @@ if st.button("Calculate"):
         target_alt_b = VASHN_ALT
         target_speed_b = VASHN_SPEED
         waypoint_b = "VASHN"
+    if dist_b < dist_a:
+        callsign_a, callsign_b = callsign_b, callsign_a
+        lat_a, lat_b = lat_b, lat_a
+        lon_a, lon_b = lon_b, lon_a
+        alt_a, alt_b = alt_b, alt_a
+        speed_a, speed_b = speed_b, speed_a
+        heading_a, heading_b = heading_b, heading_a
+        dist_a, dist_b = dist_b, dist_a
+        target_alt_a, target_alt_b = target_alt_b, target_alt_a
+        target_speed_a, target_speed_b = target_speed_b, target_speed_a
+        waypoint_a, waypoint_b = waypoint_b, waypoint_a
+        st.warning(f"Swapped order - {callsign_a} is actually ahead, so it is now the leader")
     st.info(f"{callsign_a}: {dist_a:.1f} NM to {waypoint_a}, {alt_a:.0f} ft, {speed_a:.0f} kts, target {target_alt_a} ft at {target_speed_a} kts")
     st.info(f"{callsign_b}: {dist_b:.1f} NM to {waypoint_b}, {alt_b:.0f} ft, {speed_b:.0f} kts, target {target_alt_b} ft at {target_speed_b} kts")
     dist_a_hyp = (dist_a ** 2) + ((alt_a / 6076 - target_alt_a / 6076) ** 2)
