@@ -62,6 +62,13 @@ def is_allowed_airliner(callsign, plane_type):
         return True
     return False
 
+def is_between_waypoints(lat, lon):
+    lat_min = min(GRIFY_LAT, LORIE_LAT)
+    lat_max = max(GRIFY_LAT, LORIE_LAT)
+    lon_min = min(GRIFY_LON, LORIE_LON)
+    lon_max = max(GRIFY_LON, LORIE_LON)
+    return lat_min <= lat <= lat_max and lon_min <= lon <= lon_max
+
 def realistic_eta_min(dist, speed):
     if dist > 100:
         avg = min(speed, 320)
@@ -168,9 +175,7 @@ if st.button("Calculate"):
         if not is_target:
             if not is_allowed_airliner(cs, plane_type):
                 continue
-            if dist_wp > 40 and speed < 200:
-                continue
-            if dist_wp <= 40 and speed < 120:
+            if is_between_waypoints(lat, lon):
                 continue
         dist_bfi = haversine(lat, lon, BFI_LAT, BFI_LON)
         if not is_target and dist_bfi < 20 and dist_bfi < dist_sea - 3:
