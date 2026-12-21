@@ -62,6 +62,21 @@ def is_allowed_airliner(callsign, plane_type):
         return True
     return False
 
+def realistic_eta_min(dist_sea, speed):
+    if dist_sea > 100:
+        avg = min(speed, 320)
+    elif dist_sea > 50:
+        avg = min(speed, 280)
+    elif dist_sea > 25:
+        avg = min(speed, 230)
+    else:
+        avg = min(speed, 180)
+    if avg < 100:
+        avg = 100
+    eta = (dist_sea / avg) * 60
+    eta = eta * 1.25
+    return eta
+
 def get_all_planes():
     url = "https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250"
     r = requests.get(url, timeout=10)
@@ -148,14 +163,16 @@ if st.button("Calculate"):
         is_target = cs == target_norm
         if is_target and speed < 80:
             continue
-        if not is_target:
-            if speed < 200:
-                continue
-            if not is_allowed_airliner(cs, plane_type):
-                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         if dist_sea > 250:
             continue
+        if not is_target:
+            if not is_allowed_airliner(cs, plane_type):
+                continue
+            if dist_sea > 40 and speed < 200:
+                continue
+            if dist_sea <= 40 and speed < 120:
+                continue
         dist_bfi = haversine(lat, lon, BFI_LAT, BFI_LON)
         if not is_target and dist_bfi < 20 and dist_bfi < dist_sea - 3:
             brg_bfi = bearing_to(lat, lon, BFI_LAT, BFI_LON)
@@ -173,7 +190,7 @@ if st.button("Calculate"):
                 continue
             if miss > 60:
                 continue
-        eta = (dist_sea / speed) * 60 if speed > 0 else 999
+        eta = realistic_eta_min(dist_sea, speed)
         prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "on_final": on_final, "type": plane_type})
     check_callsigns = [r["callsign"] for r in prelim if not r["is_target"]]
     dest_map = get_dests_all(check_callsigns)
@@ -199,7 +216,7 @@ if st.button("Calculate"):
     if target_row is None:
         st.error("Your plane is not in the sequence")
         st.stop()
-    st.info(f"{target_norm}: #{target_idx+1} in line, {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts")
+    st.info(f"{target_norm}: #{target_idx+1} in line, {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
     st.subheader("Sequence to SEA - sorted by DISTANCE, ONLY SEA arrivals")
     for i, r in enumerate(rows[:15]):
         mark = " <-- YOU" if r["is_target"] else ""
@@ -210,7 +227,7 @@ if st.button("Calculate"):
         leader = rows[target_idx - 1]
         st.info(f"Ahead of you: {leader['callsign']} -> SEA - {leader['dist_sea']:.1f} NM, {leader['speed']:.0f} kts")
         st.info(f"Gap to leader: {target_row['dist_sea'] - leader['dist_sea']:.1f} NM, need {spacing} NM")
-        time_gap = (spacing / leader["speed"]) * 60
+        time_gap = (spacing / max(120, leader["speed"])) * 60
         desired_eta = leader["eta"] + time_gap
         req = target_row["dist_sea"] / (desired_eta / 60)
         if req > 453:
