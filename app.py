@@ -14,8 +14,8 @@ GRIFY_LON = -122.402
 VASHN_LAT = 47.841
 VASHN_LON = -122.433
 
-callsign_a = st.text_input("First Aircraft Callsign")
-callsign_b = st.text_input("Second Aircraft Callsign")
+plane_a = st.text_input("First Aircraft Callsign")
+plane_b = st.text_input("Second Aircraft Callsign")
 
 if st.button("Calculate"):
     data = requests.get("https://opensky-network.org/api/states/all?lamin=45&lamax=49&lomin=-124&lomax=-117").json()
@@ -24,9 +24,9 @@ if st.button("Calculate"):
     for state in data["states"]:
         if state[1] is None:
             continue
-        if state[1].strip().upper() == callsign_a.strip().upper():
+        if state[1].strip().upper() == plane_a.strip().upper():
             plane_a = state
-        if state[1].strip().upper() == callsign_b.strip().upper():
+        if state[1].strip().upper() == plane_b.strip().upper():
             plane_b = state
     if plane_a is None:
         st.error("Could not find first aircraft")
