@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import math
 import re
+import statistics
 from concurrent.futures import ThreadPoolExecutor
 
 st.markdown("<style>input{text-transform:uppercase}</style>", unsafe_allow_html=True)
@@ -21,6 +22,12 @@ def bearing_to(lat1, lon1, lat2, lon2):
     y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
     brg = math.degrees(math.atan2(x, y))
     return (brg + 360) % 360
+
+def heading_error(track, brg):
+    diff = abs(track - brg)
+    if diff > 180:
+        diff = 360 - diff
+    return diff
 
 def safe_num(v):
     try:
@@ -69,6 +76,24 @@ def realistic_eta_min(dist, speed):
         avg = 100
     return (dist / avg) * 60 * 1.25
 
+def auto_leg_radius(rows, wp_lat, wp_lon):
+    candidates = []
+    for r in rows:
+        if r["is_target"]:
+            continue
+        dist_wp = r["dist_wp"]
+        if dist_wp < 15 or dist_wp > 50:
+            continue
+        brg_wp = bearing_to(r["lat"], r["lon"], wp_lat, wp_lon)
+        err = heading_error(r["track"], brg_wp)
+        if err > 60:
+            candidates.append(dist_wp)
+    if len(candidates) >= 2:
+        return statistics.median(candidates), len(candidates)
+    if len(candidates) == 1:
+        return candidates[0], 1
+    return 28.0, 0
+
 def point_merge_distance(lat, lon, wp_lat, wp_lon, leg_radius, leg_end_bearing):
     dist_wp = haversine(lat, lon, wp_lat, wp_lon)
     if dist_wp < leg_radius - 5:
@@ -80,8 +105,7 @@ def point_merge_distance(lat, lon, wp_lat, wp_lon, leg_radius, leg_end_bearing):
     if angle_to_end > 180:
         angle_to_end = 360 - angle_to_end
     arc_remaining = math.radians(angle_to_end) * leg_radius
-    total = arc_remaining + leg_radius
-    return total, "ON LEG"
+    return arc_remaining + leg_radius, "ON LEG"
 
 def get_all_planes():
     r = requests.get("https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250", timeout=10)
@@ -119,7 +143,6 @@ LORIE_LAT, LORIE_LON, LORIE_ALT, LORIE_SPEED = 47.198, -122.313, 5000, 210
 callsign = st.text_input("Your Aircraft Callsign").upper()
 runway = st.selectbox("Landing Runway", ["16", "34"])
 spacing = st.number_input("Spacing Needed (NM)", value=5.0)
-leg_radius = st.number_input("Sequencing Leg Radius to Merge (NM) - tune to your chart", value=30.0)
 
 if runway == "16":
     wp_lat, wp_lon, wp_name, wp_alt, wp_speed = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT, GRIFY_SPEED
@@ -129,7 +152,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - Point Merge: legs are arcs at iso-distance to {wp_name}")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - Leg radius auto-detected")
 
 if st.button("Calculate"):
     try:
@@ -162,6 +185,7 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
+        track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "")
         is_target = cs == target_norm
         if not is_target:
@@ -173,14 +197,20 @@ if st.button("Calculate"):
         dist_wp = haversine(lat, lon, wp_lat, wp_lon)
         if dist_sea > 250 and dist_wp > 250:
             continue
-        pm_dist, pm_state = point_merge_distance(lat, lon, wp_lat, wp_lon, leg_radius, leg_end_bearing)
+        prelim.append({"callsign": cs, "lat": lat, "lon": lon, "track": track, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "is_target": is_target, "type": plane_type})
+    leg_radius, n_leg = auto_leg_radius(prelim, wp_lat, wp_lon)
+    st.info(f"Auto leg radius: {leg_radius:.1f} NM - found from {n_leg} plane(s) on the leg. If 0, using default 28 NM.")
+    for r in prelim:
+        pm_dist, pm_state = point_merge_distance(r["lat"], r["lon"], wp_lat, wp_lon, leg_radius, leg_end_bearing)
         if runway == "16":
-            passed = lat < wp_lat and pm_state == "DIRECT TO MERGE"
+            passed = r["lat"] < wp_lat and pm_state == "DIRECT TO MERGE"
         else:
-            passed = lat > wp_lat and pm_state == "DIRECT TO MERGE"
-        sort_dist = -dist_wp if passed else pm_dist
-        eta_wp = realistic_eta_min(pm_dist, speed)
-        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "pm_dist": pm_dist, "pm_state": pm_state, "sort_dist": sort_dist, "passed": passed, "alt": alt, "speed": speed, "eta_wp": eta_wp, "is_target": is_target, "type": plane_type})
+            passed = r["lat"] > wp_lat and pm_state == "DIRECT TO MERGE"
+        r["pm_dist"] = pm_dist
+        r["pm_state"] = pm_state
+        r["passed"] = passed
+        r["sort_dist"] = -r["dist_wp"] if passed else pm_dist
+        r["eta_wp"] = realistic_eta_min(pm_dist, r["speed"])
     routes = get_routes_all([r["callsign"] for r in prelim])
     rows = []
     for r in prelim:
@@ -209,7 +239,7 @@ if st.button("Calculate"):
     if target_row is None:
         st.error("Your plane is not in the sequence")
         st.stop()
-    st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, {target_row['pm_dist']:.1f} NM Point Merge distance to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
+    st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
     st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')}")
     st.subheader(f"Sequence to {wp_name} (RWY {runway}) - Point Merge distance, closest first")
     for i, r in enumerate(rows[:20]):
