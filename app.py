@@ -150,13 +150,9 @@ def has_passed_merge(lat, lon, track, wp_lat, wp_lon, runway, pm_state):
     if not lon_close:
         return False
     if runway == "16":
-        south_of = lat < wp_lat
-        going_south = 150 <= track <= 210
-        return south_of and going_south
+        return lat < wp_lat and 150 <= track <= 210
     else:
-        north_of = lat > wp_lat
-        going_north = track >= 330 or track <= 30
-        return north_of and going_north
+        return lat > wp_lat and (track >= 330 or track <= 30)
 
 def get_all_planes():
     urls = [
@@ -185,9 +181,10 @@ def get_all_planes():
 def get_route_string_one(args):
     callsign, lat, lon = args
     route_str = None
+    # BUG FIX: VRS uses 3-letter ICAO, not 2 letters. ASA, not AS.
     try:
-        url = f"https://vrs-standing-data.adsb.lol/routes/{callsign[:2]}/{callsign}.json"
-        r = requests.get(url, timeout=4)
+        url = f"https://vrs-standing-data.adsb.lol/routes/{callsign[:3]}/{callsign}.json"
+        r = requests.get(url, timeout=6)
         if r.status_code == 200:
             data = r.json()
             origin = data.get("origin", "") or data.get("from", "")
@@ -205,7 +202,7 @@ def get_route_string_one(args):
         pass
     if not route_str:
         try:
-            r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=4)
+            r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=6)
             if r.status_code == 200:
                 route = r.json().get("response", {}).get("flightroute", {}) or {}
                 o = route.get("origin", {}) or {}
@@ -323,9 +320,12 @@ if st.button("Calculate"):
             else:
                 rows.append(r)
             continue
+        # BUG FIX 2: UNKNOWN no longer drops the plane.
+        # If the lookup failed, keep it if it is heading to SEA and within 400 NM.
+        # It gets tagged UNKNOWN, it does not disappear.
         if route_str == "UNKNOWN":
-            if r["dist_wp"] < 100 and r["err_wp"] < 90 and r["err_sea"] < 90:
-                r["plan"] = "UNKNOWN - kept, close + heading to " + wp_name + " + heading to SEA"
+            if r["err_sea"] < 90:
+                r["plan"] = "UNKNOWN - kept, heading to SEA"
                 if r["passed"]:
                     passed_rows.append(r)
                 else:
