@@ -89,8 +89,28 @@ def point_merge_distance(lat, lon, wp_lat, wp_lon, leg_radius, leg_end_bearing):
     return arc_remaining + leg_radius, "ON LEG"
 
 def get_all_planes():
-    r = requests.get("https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/400", timeout=15)
-    return r.json().get("ac", [])
+    urls = [
+        "https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250",
+        "https://api.adsb.lol/v2/lat/49.0/lon/-122.3/dist/250",
+        "https://api.adsb.lol/v2/lat/46.0/lon/-122.3/dist/250",
+    ]
+    seen = {}
+    for url in urls:
+        for attempt in range(2):
+            try:
+                r = requests.get(url, timeout=15)
+                if r.status_code != 200:
+                    continue
+                for p in r.json().get("ac", []):
+                    key = p.get("hex") or str(p.get("flight", "")).strip().upper()
+                    if key and key not in seen:
+                        seen[key] = p
+                break
+            except Exception:
+                continue
+    if not seen:
+        raise Exception("no data from adsb.lol")
+    return list(seen.values())
 
 def get_route_one(callsign):
     for attempt in range(2):
@@ -139,7 +159,7 @@ if st.button("Calculate"):
     try:
         all_planes = get_all_planes()
     except Exception:
-        st.error("Could not reach adsb.lol, press Calculate again")
+        st.error("Could not reach adsb.lol - got 0 planes. Check wifi, then press Calculate again")
         st.stop()
     target_norm = normalize_callsign(callsign)
     target_plane = None
@@ -148,7 +168,7 @@ if st.button("Calculate"):
             target_plane = p
             break
     if target_plane is None:
-        st.error(f"Could not find {target_norm} within 400 miles - found {len(all_planes)} planes")
+        st.error(f"Could not find {target_norm} within 400 miles - found {len(all_planes)} planes total")
         st.stop()
     t_lat = target_plane.get("lat")
     t_lon = target_plane.get("lon")
