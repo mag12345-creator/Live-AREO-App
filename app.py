@@ -78,6 +78,15 @@ def route_ends_in_sea(route_str):
     last = s.split("-")[-1]
     return last in ("SEA", "KSEA")
 
+def route_starts_in_sea(route_str):
+    if not route_str:
+        return False
+    s = route_str.upper().replace(" ", "")
+    if s == "UNKNOWN":
+        return False
+    first = s.split("-")[0]
+    return first in ("SEA", "KSEA")
+
 def min_speed_for_alt(alt):
     if alt >= 10000:
         return 250
@@ -207,7 +216,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Airline jets only, 5500 ft+, route MUST end in SEA")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Airline jets only, 5500 ft+, route MUST end in SEA, departures from SEA out")
 
 if st.button("Calculate"):
     try:
@@ -267,6 +276,7 @@ if st.button("Calculate"):
         r["sort_dist"] = -r["dist_wp"] if passed else pm_dist
         r["eta_wp"] = realistic_eta_min(pm_dist, r["speed"])
         r["err_wp"] = heading_error(r["track"], bearing_to(r["lat"], r["lon"], wp_lat, wp_lon))
+        r["err_sea"] = heading_error(r["track"], bearing_to(r["lat"], r["lon"], SEA_LAT, SEA_LON))
     routes = get_routes_all(prelim)
     rows = []
     for r in prelim:
@@ -276,13 +286,15 @@ if st.button("Calculate"):
             r["plan"] = route_str
             rows.append(r)
             continue
+        if route_starts_in_sea(route_str):
+            continue
         if route_ends_in_sea(route_str):
             r["plan"] = route_str
             rows.append(r)
             continue
         if route_str == "UNKNOWN":
-            if r["dist_wp"] < 100 and r["err_wp"] < 90:
-                r["plan"] = "UNKNOWN - kept, close + heading to " + wp_name
+            if r["dist_wp"] < 100 and r["err_wp"] < 90 and r["err_sea"] < 90:
+                r["plan"] = "UNKNOWN - kept, close + heading to " + wp_name + " + heading to SEA"
                 rows.append(r)
                 continue
             else:
@@ -301,7 +313,7 @@ if st.button("Calculate"):
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
     st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')} - actual route string")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - Airline jets only, 5500 ft+, route MUST end in SEA")
+    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - Arrivals to SEA only, departures from SEA out")
     for i, r in enumerate(rows[:50]):
         mark = " <-- YOU" if r["is_target"] else ""
         passed_txt = " - PASSED" if r["passed"] else ""
