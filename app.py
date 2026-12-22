@@ -54,6 +54,15 @@ def is_known_not_jet(plane_type):
             return True
     return False
 
+def route_ends_in_sea(route_str):
+    if not route_str:
+        return False
+    s = route_str.upper().replace(" ", "")
+    if s == "UNKNOWN":
+        return False
+    last = s.split("-")[-1]
+    return last in ("SEA", "KSEA")
+
 def realistic_eta_min(dist, speed):
     if dist > 100:
         avg = min(speed, 320)
@@ -124,23 +133,15 @@ def get_all_planes():
 
 def get_route_string_one(args):
     callsign, lat, lon = args
-    # 1. Actual route string from VRS standing data - e.g. ASA618 -> "ANC-SEA"
     route_str = None
-    origin = ""
-    dest = None
     try:
         url = f"https://vrs-standing-data.adsb.lol/routes/{callsign[:2]}/{callsign}.json"
         r = requests.get(url, timeout=4)
         if r.status_code == 200:
             data = r.json()
             route_str = data.get("_airport_codes_iata") or data.get("route") or ""
-            if route_str and "-" in route_str:
-                parts = route_str.replace(" ", "").split("-")
-                origin = parts[0]
-                dest = parts[-1]
     except Exception:
         pass
-    # 2. Fallback to adsbdb only if VRS has nothing
     if not route_str:
         try:
             r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=4)
@@ -154,7 +155,7 @@ def get_route_string_one(args):
                     route_str = f"{origin}-{dest}"
         except Exception:
             pass
-    return (callsign, {"route_str": route_str or "UNKNOWN", "origin": origin, "dest": dest})
+    return (callsign, {"route_str": route_str or "UNKNOWN"})
 
 def get_routes_all(rows):
     out = {}
@@ -182,7 +183,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Route from VRS actual route string")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Route MUST end in SEA")
 
 if st.button("Calculate"):
     try:
@@ -242,12 +243,10 @@ if st.button("Calculate"):
     rows = []
     for r in prelim:
         route = routes.get(r["callsign"], {})
-        dest = route.get("dest")
         route_str = route.get("route_str", "UNKNOWN")
-        if not r["is_target"] and dest and dest not in ("SEA", "KSEA"):
+        if not r["is_target"] and not route_ends_in_sea(route_str):
             continue
         r["plan"] = route_str
-        r["dest"] = dest if dest else "UNKNOWN"
         rows.append(r)
     rows = sorted(rows, key=lambda x: x["sort_dist"])
     target_row = None
@@ -261,8 +260,8 @@ if st.button("Calculate"):
         st.error("Your plane is not in the sequence")
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
-    st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')} - actual route string from VRS, not adsbdb schedule")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, actual route string, jets to KSEA only")
+    st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')} - actual route string")
+    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, route MUST end in SEA")
     for i, r in enumerate(rows[:50]):
         mark = " <-- YOU" if r["is_target"] else ""
         passed_txt = " - PASSED" if r["passed"] else ""
