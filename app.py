@@ -30,15 +30,23 @@ def normalize_callsign(raw):
                 return three + rest
     return s
 
-def is_jet(plane_type):
+def is_airline_jet(callsign, plane_type):
+    if not re.match(r"^[A-Z]{3}\d{1,4}[A-Z]?$", callsign):
+        return False
     t = str(plane_type).upper().strip()
     if not t:
+        return False
+    if t in ("E75L", "E175", "E75", "E75S"):
         return True
-    prop_prefixes = ("C172", "C152", "C182", "C208", "PA28", "PA32", "PA34", "PA44", "SR22", "SR20", "BE36", "BE58", "PC12", "PC6", "TBM", "P28", "C77", "DA40", "DA42", "M20", "RV", "C150", "C170")
-    for p in prop_prefixes:
-        if t.startswith(p):
-            return False
-    return True
+    if t.startswith("B7") or t.startswith("B38") or t.startswith("B39") or t.startswith("B37"):
+        return True
+    if t.startswith("A31") or t.startswith("A32") or t.startswith("A33") or t.startswith("A34") or t.startswith("A35") or t.startswith("A38") or t.startswith("A19") or t.startswith("A20") or t.startswith("A21") or t.startswith("A22"):
+        return True
+    if t.startswith("E17") or t.startswith("E19"):
+        return True
+    if t.startswith("CRJ") or t.startswith("CR2") or t.startswith("CR7") or t.startswith("CR9"):
+        return True
+    return False
 
 def realistic_eta_min(dist, speed):
     if dist > 100:
@@ -95,15 +103,13 @@ SEA_LON = -122.309
 callsign = st.text_input("Your Aircraft Callsign").upper()
 runway = st.selectbox("Landing Runway", ["16", "34"])
 spacing = st.number_input("Spacing Needed (NM)", value=5.0)
-show_debug = st.checkbox("Show ALL aircraft from adsb.lol + why dropped", value=False)
 
 if runway == "16":
     waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt, waypoint_speed = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT, GRIFY_SPEED
 else:
     waypoint_lat, waypoint_lon, waypoint_name, waypoint_alt, waypoint_speed = LORIE_LAT, LORIE_LON, "LORIE", LORIE_ALT, LORIE_SPEED
 
-wp_to_sea = haversine(waypoint_lat, waypoint_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - measuring to {waypoint_name} - {waypoint_alt} ft at {waypoint_speed} kts - {waypoint_name} to SEA is {wp_to_sea:.1f} NM")
+st.info(f"Landing RWY {runway} - measuring to {waypoint_name} - {waypoint_alt} ft at {waypoint_speed} kts")
 
 if st.button("Calculate"):
     try:
@@ -125,8 +131,8 @@ if st.button("Calculate"):
     if t_lat is None or t_lon is None:
         st.error("Your plane has no position right now")
         st.stop()
+    wp_to_sea = haversine(waypoint_lat, waypoint_lon, SEA_LAT, SEA_LON)
     prelim = []
-    debug_lines = []
     for p in all_planes:
         cs = str(p.get("flight", "")).strip().upper()
         if not cs:
@@ -139,18 +145,15 @@ if st.button("Calculate"):
         alt = safe_num(p.get("alt_baro"))
         plane_type = p.get("t", "") or p.get("type", "")
         is_target = cs == target_norm
+        if not is_target:
+            if alt < 1500 and speed < 80:
+                continue
+            if not is_airline_jet(cs, plane_type):
+                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         if dist_sea > 250 and dist_wp > 250:
-            debug_lines.append(f"DROP {cs} - too far {dist_sea:.0f} NM")
             continue
-        if not is_target:
-            if alt < 1500 and speed < 80:
-                debug_lines.append(f"DROP {cs} - on ground alt {alt:.0f} spd {speed:.0f}")
-                continue
-            if not is_jet(plane_type):
-                debug_lines.append(f"DROP {cs} [{plane_type}] - not jet")
-                continue
         if runway == "16":
             is_on_arrival_side = lat > waypoint_lat
         else:
@@ -160,7 +163,7 @@ if st.button("Calculate"):
         else:
             route_dist = dist_sea
         eta = realistic_eta_min(route_dist, speed)
-        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "route_dist": route_dist, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "type": plane_type, "lat": lat})
+        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "route_dist": route_dist, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "type": plane_type})
     check_callsigns = [r["callsign"] for r in prelim if not r["is_target"]]
     dest_map = get_dests_all(check_callsigns)
     rows = []
@@ -171,7 +174,6 @@ if st.button("Calculate"):
             continue
         dest = dest_map.get(r["callsign"])
         if dest and dest not in ("SEA", "KSEA"):
-            debug_lines.append(f"DROP {r['callsign']} - dest {dest} not KSEA")
             continue
         r["dest"] = dest if dest else "UNKNOWN - kept"
         rows.append(r)
@@ -187,7 +189,7 @@ if st.button("Calculate"):
         st.error("Your plane is not in the sequence")
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} in line, route {target_row['route_dist']:.1f} NM to landing via {waypoint_name}, {target_row['dist_wp']:.1f} NM to {waypoint_name}, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
-    st.subheader(f"Sequence to {waypoint_name} (RWY {runway}) - jets to KSEA only, sorted by ROUTE distance")
+    st.subheader(f"Sequence to {waypoint_name} (RWY {runway}) - airline jets to KSEA only")
     for i, r in enumerate(rows[:20]):
         mark = " <-- YOU" if r["is_target"] else ""
         st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] -> {r.get('dest','?')} - route {r['route_dist']:.1f} NM, {r['dist_wp']:.1f} NM to {waypoint_name}, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
@@ -204,8 +206,3 @@ if st.button("Calculate"):
             st.warning(f"Too close behind {leader['callsign']} for speed alone, need vectors.")
         else:
             st.success(f"Fly at {req:.0f} kts to stay {spacing} NM behind {leader['callsign']} to {waypoint_name}")
-    if show_debug:
-        st.subheader("DEBUG - all aircraft, why dropped")
-        for d in sorted(debug_lines):
-            st.text(d)
-        st.text(f"Total from adsb.lol: {len(all_planes)}, prelim kept: {len(prelim)}, final rows: {len(rows)}")
