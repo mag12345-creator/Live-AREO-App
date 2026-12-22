@@ -14,6 +14,20 @@ def haversine(lat1, lon1, lat2, lon2):
     a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
 
+def bearing_to(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = map(math.radians, [lat1, lon1, lat2, lon2])
+    dlon = lon2 - lon1
+    x = math.sin(dlon) * math.cos(lat2)
+    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
+    brg = math.degrees(math.atan2(x, y))
+    return (brg + 360) % 360
+
+def heading_error(track, brg):
+    diff = abs(track - brg)
+    if diff > 180:
+        diff = 360 - diff
+    return diff
+
 def safe_num(value):
     try:
         return float(value)
@@ -143,6 +157,7 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
+        track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "")
         is_target = cs == target_norm
         if not is_target:
@@ -154,16 +169,22 @@ if st.button("Calculate"):
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         if dist_sea > 250 and dist_wp > 250:
             continue
-        if runway == "16":
-            is_on_arrival_side = lat > waypoint_lat
-        else:
-            is_on_arrival_side = lat < waypoint_lat
-        if is_on_arrival_side:
-            route_dist = dist_wp + wp_to_sea
-        else:
+        brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
+        err_sea = heading_error(track, brg_sea)
+        brg_wp = bearing_to(lat, lon, waypoint_lat, waypoint_lon)
+        err_wp = heading_error(track, brg_wp)
+        if not is_target:
+            if dist_sea < 100 and err_sea > 90:
+                continue
+            if err_wp > 120:
+                continue
+        on_final = dist_sea < 30 and err_sea < 60
+        if on_final:
             route_dist = dist_sea
+        else:
+            route_dist = dist_wp + wp_to_sea
         eta = realistic_eta_min(route_dist, speed)
-        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "route_dist": route_dist, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "type": plane_type})
+        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "route_dist": route_dist, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "type": plane_type, "err_sea": err_sea})
     check_callsigns = [r["callsign"] for r in prelim if not r["is_target"]]
     dest_map = get_dests_all(check_callsigns)
     rows = []
@@ -189,7 +210,7 @@ if st.button("Calculate"):
         st.error("Your plane is not in the sequence")
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} in line, route {target_row['route_dist']:.1f} NM to landing via {waypoint_name}, {target_row['dist_wp']:.1f} NM to {waypoint_name}, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta']:.1f} min")
-    st.subheader(f"Sequence to {waypoint_name} (RWY {runway}) - airline jets to KSEA only")
+    st.subheader(f"Sequence to {waypoint_name} (RWY {runway}) - arrivals only, sorted by ROUTE distance")
     for i, r in enumerate(rows[:20]):
         mark = " <-- YOU" if r["is_target"] else ""
         st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] -> {r.get('dest','?')} - route {r['route_dist']:.1f} NM, {r['dist_wp']:.1f} NM to {waypoint_name}, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
