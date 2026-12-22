@@ -44,6 +44,20 @@ def normalize_callsign(raw):
                 return three + rest
     return s
 
+def is_known_not_jet(plane_type):
+    t = str(plane_type).upper().strip()
+    if not t or t == "?":
+        return False
+    prop = ("C172", "C152", "C182", "C208", "C206", "PA28", "PA32", "PA34", "PA44", "PA46", "SR22", "SR20", "BE36", "BE58", "BE99", "PC12", "PC6", "TBM", "P28", "C77", "DA40", "DA42", "M20", "RV", "C150", "C170", "DHC2", "LA4", "H47", "R44", "B206", "AS50", "EC35")
+    for p in prop:
+        if t.startswith(p):
+            return True
+    jet = ("B7", "B38", "B39", "B37", "A31", "A32", "A33", "A34", "A35", "A38", "A19", "A20", "A21", "A22", "E75", "E17", "E19", "CRJ", "CR2", "CR7", "CR9", "GLF", "GLEX", "GL5", "GL6", "CL6", "CL3", "LJ", "C68", "C56", "C55", "E55", "FA", "H25", "F2TH")
+    for j in jet:
+        if t.startswith(j):
+            return False
+    return False
+
 def realistic_eta_min(dist, speed):
     if dist > 100:
         avg = min(speed, 320)
@@ -189,6 +203,8 @@ if st.button("Calculate"):
         track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "") or "?"
         is_target = cs == target_norm
+        if not is_target and is_known_not_jet(plane_type):
+            continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         dist_wp = haversine(lat, lon, wp_lat, wp_lon)
         if dist_wp > 400:
@@ -214,12 +230,14 @@ if st.button("Calculate"):
         dest = route.get("dest")
         origin = route.get("origin", "")
         midpoint = route.get("midpoint", "")
+        if not r["is_target"] and dest and dest not in ("SEA", "KSEA"):
+            continue
         if origin and dest:
             r["plan"] = f"{origin} -> {midpoint} -> {dest}" if midpoint else f"{origin} -> {dest}"
         elif dest:
             r["plan"] = f"? -> {dest}"
         else:
-            r["plan"] = "UNKNOWN"
+            r["plan"] = "UNKNOWN - kept"
         r["dest"] = dest if dest else "UNKNOWN"
         rows.append(r)
     rows = sorted(rows, key=lambda x: x["sort_dist"])
@@ -235,7 +253,7 @@ if st.button("Calculate"):
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
     st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')}")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, Point Merge distance, NO FILTERS")
+    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, jets to KSEA only, UNKNOWN kept")
     for i, r in enumerate(rows[:50]):
         mark = " <-- YOU" if r["is_target"] else ""
         passed_txt = " - PASSED" if r["passed"] else ""
