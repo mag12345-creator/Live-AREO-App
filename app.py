@@ -1,6 +1,7 @@
 import streamlit as st
 import requests
 import math
+import re
 import statistics
 from concurrent.futures import ThreadPoolExecutor
 
@@ -44,14 +45,28 @@ def normalize_callsign(raw):
                 return three + rest
     return s
 
-def is_known_not_jet(plane_type):
+def is_airline_jet(callsign, plane_type):
+    if not re.match(r"^[A-Z]{3}\d{1,4}[A-Z]?$", callsign):
+        return False
     t = str(plane_type).upper().strip()
     if not t or t == "?":
         return False
-    prop = ("C172", "C152", "C182", "C208", "C206", "PA28", "PA32", "PA34", "PA44", "PA46", "SR22", "SR20", "BE36", "BE58", "BE99", "PC12", "PC6", "TBM", "P28", "C77", "DA40", "DA42", "M20", "RV", "C150", "C170", "DHC2", "LA4", "H47", "R44", "B206", "AS50", "EC35")
-    for p in prop:
+    turboprop = ("ATR", "DH8", "DHC8", "DHC6", "BE99", "BE20", "BE30", "BE35", "C208", "C206", "PC12", "PC6", "TBM", "P28", "C172", "C152", "C182", "PA28", "PA32", "PA34", "PA44", "PA46", "SR22", "SR20", "BE36", "BE58", "C77", "DA40", "DA42", "M20", "RV", "C150", "C170", "DHC2", "LA4", "H47", "R44", "B206", "AS50", "EC35")
+    for p in turboprop:
         if t.startswith(p):
-            return True
+            return False
+    if t in ("E75L", "E175", "E75", "E75S"):
+        return True
+    if t.startswith("B7") or t.startswith("B38") or t.startswith("B39") or t.startswith("B37"):
+        return True
+    if t.startswith("A31") or t.startswith("A32") or t.startswith("A33") or t.startswith("A34") or t.startswith("A35") or t.startswith("A38") or t.startswith("A19") or t.startswith("A20") or t.startswith("A21") or t.startswith("A22"):
+        return True
+    if t.startswith("E17") or t.startswith("E19"):
+        return True
+    if t.startswith("CRJ") or t.startswith("CR2") or t.startswith("CR7") or t.startswith("CR9"):
+        return True
+    if t.startswith("GLF") or t.startswith("GLEX") or t.startswith("GL5") or t.startswith("GL6") or t.startswith("CL6") or t.startswith("CL3") or t.startswith("LJ") or t.startswith("C68") or t.startswith("C56") or t.startswith("C55") or t.startswith("E55") or t.startswith("FA") or t.startswith("H25") or t.startswith("F2TH"):
+        return True
     return False
 
 def route_ends_in_sea(route_str):
@@ -183,7 +198,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Route MUST end in SEA - Alt >= 5500 ft")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Airline jets only, 5500 ft+, route MUST end in SEA")
 
 if st.button("Calculate"):
     try:
@@ -219,10 +234,11 @@ if st.button("Calculate"):
         track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "") or "?"
         is_target = cs == target_norm
-        if not is_target and alt < 5500:
-            continue
-        if not is_target and is_known_not_jet(plane_type):
-            continue
+        if not is_target:
+            if alt < 5500:
+                continue
+            if not is_airline_jet(cs, plane_type):
+                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         dist_wp = haversine(lat, lon, wp_lat, wp_lon)
         if dist_wp > 400:
@@ -276,7 +292,7 @@ if st.button("Calculate"):
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
     st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')} - actual route string")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, route MUST end in SEA, alt >= 5500 ft")
+    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - Airline jets only, 5500 ft+, route MUST end in SEA")
     for i, r in enumerate(rows[:50]):
         mark = " <-- YOU" if r["is_target"] else ""
         passed_txt = " - PASSED" if r["passed"] else ""
