@@ -14,20 +14,6 @@ def haversine(lat1, lon1, lat2, lon2):
     a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
 
-def bearing_to(lat1, lon1, lat2, lon2):
-    lat1, lon1, lat2, lon2 = map(math.radians, [lat1, lon1, lat2, lon2])
-    dlon = lon2 - lon1
-    x = math.sin(dlon) * math.cos(lat2)
-    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
-    brg = math.degrees(math.atan2(x, y))
-    return (brg + 360) % 360
-
-def heading_error(track, brg):
-    diff = abs(track - brg)
-    if diff > 180:
-        diff = 360 - diff
-    return diff
-
 def safe_num(value):
     try:
         return float(value)
@@ -36,7 +22,7 @@ def safe_num(value):
 
 def normalize_callsign(raw):
     s = raw.strip().upper()
-    mapping = {"AS": "ASA", "AA": "AAL", "DL": "DAL", "UA": "UAL", "WN": "SWA", "B6": "JBU", "NK": "NKS", "F9": "FFT", "HA": "HAL"}
+    mapping = {"AS": "ASA", "AA": "AAL", "DL": "DAL", "UA": "UAL", "WN": "SWA", "B6": "JBU", "NK": "NKS", "F9": "FFT", "HA": "HAL", "BA": "BAW", "VS": "VIR", "LH": "DLH", "AF": "AFR", "KL": "KLM", "EK": "UAE", "QR": "QTR", "SQ": "SIA", "CX": "CPA"}
     for two, three in mapping.items():
         if s.startswith(two) and not s.startswith(three):
             rest = s[len(two):]
@@ -103,12 +89,12 @@ def get_dests_all(callsigns):
             out[cs] = dest
     return out
 
+SEA_LAT = 47.450
+SEA_LON = -122.309
 GRIFY_LAT = 47.769
 GRIFY_LON = -122.402
 LORIE_LAT = 47.198
 LORIE_LON = -122.313
-SEA_LAT = 47.450
-SEA_LON = -122.309
 
 callsign = st.text_input("Your Aircraft Callsign").upper()
 runway = st.selectbox("Landing Runway", ["16", "34"])
@@ -119,7 +105,7 @@ if runway == "16":
 else:
     waypoint_lat, waypoint_lon, waypoint_name = LORIE_LAT, LORIE_LON, "LORIE"
 
-st.info(f"Landing RWY {runway} - sequence is by ETA to SEA, not distance to {waypoint_name}")
+st.info(f"Landing RWY {runway} - sequence is by ETA to SEA")
 
 if st.button("Calculate"):
     try:
@@ -134,7 +120,7 @@ if st.button("Calculate"):
             target_plane = p
             break
     if target_plane is None:
-        st.error(f"Could not find {callsign} - found {len(all_planes)} planes within 250 NM")
+        st.error(f"Could not find {target_norm} - found {len(all_planes)} planes within 250 NM. If you are far out, try again when closer.")
         st.stop()
     t_lat = target_plane.get("lat")
     t_lon = target_plane.get("lon")
@@ -152,7 +138,6 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
-        track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "")
         is_target = cs == target_norm
         if not is_target:
@@ -164,14 +149,8 @@ if st.button("Calculate"):
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         if dist_sea > 250:
             continue
-        brg_sea = bearing_to(lat, lon, SEA_LAT, SEA_LON)
-        err_sea = heading_error(track, brg_sea)
-        if not is_target:
-            if dist_sea < 100 and err_sea > 90:
-                continue
         eta_sea = realistic_eta_min(dist_sea, speed)
-        eta_wp = realistic_eta_min(dist_wp, speed)
-        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta_sea": eta_sea, "eta_wp": eta_wp, "is_target": is_target, "type": plane_type})
+        prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta_sea": eta_sea, "is_target": is_target, "type": plane_type})
     check_callsigns = [r["callsign"] for r in prelim if not r["is_target"]]
     dest_map = get_dests_all(check_callsigns)
     rows = []
@@ -196,8 +175,8 @@ if st.button("Calculate"):
     if target_row is None:
         st.error("Your plane is not in the sequence")
         st.stop()
-    st.info(f"{target_norm}: #{target_idx+1} in line to SEA, {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA to SEA {target_row['eta_sea']:.1f} min, ETA to {waypoint_name} {target_row['eta_wp']:.1f} min")
-    st.subheader(f"Sequence to SEA (RWY {runway}) - sorted by ETA to SEA, arrivals only")
+    st.info(f"{target_norm}: #{target_idx+1} in line to SEA, {target_row['dist_sea']:.1f} NM to SEA, {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA to SEA {target_row['eta_sea']:.1f} min")
+    st.subheader(f"Sequence to SEA (RWY {runway}) - sorted by ETA to SEA, airline jets to KSEA only")
     for i, r in enumerate(rows[:20]):
         mark = " <-- YOU" if r["is_target"] else ""
         st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] -> {r.get('dest','?')} - {r['dist_sea']:.1f} NM to SEA, {r['speed']:.0f} kts, ETA SEA {r['eta_sea']:.1f} min{mark}")
