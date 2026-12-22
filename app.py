@@ -207,6 +207,7 @@ LORIE_LAT, LORIE_LON, LORIE_ALT, LORIE_SPEED = 47.198, -122.313, 5000, 210
 callsign = st.text_input("Your Aircraft Callsign").upper()
 runway = st.selectbox("Landing Runway", ["16", "34"])
 spacing = st.number_input("Spacing Needed (NM)", value=5.0)
+show_debug = st.checkbox("Show why aircraft were dropped", value=False)
 
 if runway == "16":
     wp_lat, wp_lon, wp_name, wp_alt, wp_speed = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT, GRIFY_SPEED
@@ -216,7 +217,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Airline jets only, 5500 ft+, route MUST end in SEA, departures from SEA out")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Airline jets only, 5500 ft+, route MUST end in SEA, departures from SEA out, directly in front = always kept")
 
 if st.button("Calculate"):
     try:
@@ -239,6 +240,7 @@ if st.button("Calculate"):
         st.error("Your plane has no position right now")
         st.stop()
     prelim = []
+    debug_lines = []
     for p in all_planes:
         cs = str(p.get("flight", "")).strip().upper()
         if not cs:
@@ -252,16 +254,21 @@ if st.button("Calculate"):
         track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "") or "?"
         is_target = cs == target_norm
-        if not is_target:
-            if alt < 5500:
-                continue
-            if not is_airline_jet(cs, plane_type):
-                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         dist_wp = haversine(lat, lon, wp_lat, wp_lon)
         if dist_wp > 400:
             continue
-        prelim.append({"callsign": cs, "lat": lat, "lon": lon, "track": track, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "is_target": is_target, "type": plane_type})
+        err_wp = heading_error(track, bearing_to(lat, lon, wp_lat, wp_lon))
+        # EMERGENCY KEEP: directly in front, within 30 NM of merge, heading to merge
+        emergency = dist_wp < 30 and err_wp < 60
+        if not is_target and not emergency:
+            if alt < 5500:
+                debug_lines.append(f"DROP {cs} [{plane_type}] - below 5500 ft, alt {alt:.0f}")
+                continue
+            if not is_airline_jet(cs, plane_type):
+                debug_lines.append(f"DROP {cs} [{plane_type}] - not airline jet, callsign/type fail")
+                continue
+        prelim.append({"callsign": cs, "lat": lat, "lon": lon, "track": track, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "is_target": is_target, "type": plane_type, "emergency": emergency})
     leg_radius, n_leg = auto_leg_radius(prelim, wp_lat, wp_lon)
     st.info(f"Auto leg radius: {leg_radius:.1f} NM from {n_leg} plane(s) on the leg - if 0, using 28 NM default")
     for r in prelim:
@@ -286,7 +293,12 @@ if st.button("Calculate"):
             r["plan"] = route_str
             rows.append(r)
             continue
+        if r.get("emergency") and not route_starts_in_sea(route_str):
+            r["plan"] = route_str + " - EMERGENCY KEEP, directly in front"
+            rows.append(r)
+            continue
         if route_starts_in_sea(route_str):
+            debug_lines.append(f"DROP {r['callsign']} [{r['type']}] {route_str} - departure, starts in SEA")
             continue
         if route_ends_in_sea(route_str):
             r["plan"] = route_str
@@ -298,7 +310,9 @@ if st.button("Calculate"):
                 rows.append(r)
                 continue
             else:
+                debug_lines.append(f"DROP {r['callsign']} [{r['type']}] UNKNOWN - far / not heading to {wp_name}/SEA, dist {r['dist_wp']:.1f} err_wp {r['err_wp']:.0f} err_sea {r['err_sea']:.0f}")
                 continue
+        debug_lines.append(f"DROP {r['callsign']} [{r['type']}] {route_str} - route does not end in SEA")
         continue
     rows = sorted(rows, key=lambda x: x["sort_dist"])
     target_row = None
@@ -342,3 +356,8 @@ if st.button("Calculate"):
                 st.warning(f"You will catch {leader['callsign']} before {wp_name} - need vectors / stay on leg longer, speed alone will not fix it.")
             else:
                 st.success(f"Fly at {req:.0f} kts to stay {spacing} NM behind {leader['callsign']} to {wp_name} - this is only for the plane ahead, never for anyone behind you.")
+    if show_debug:
+        st.subheader("DEBUG - why aircraft were dropped")
+        for d in sorted(debug_lines):
+            st.text(d)
+        st.text(f"Total kept: {len(rows)}, total dropped: {len(debug_lines)}")
