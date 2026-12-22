@@ -183,7 +183,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Route MUST end in SEA, or be close + heading to {wp_name} if route unknown")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Route MUST end in SEA - Alt >= 5500 ft")
 
 if st.button("Calculate"):
     try:
@@ -219,6 +219,8 @@ if st.button("Calculate"):
         track = safe_num(p.get("track"))
         plane_type = p.get("t", "") or p.get("type", "") or "?"
         is_target = cs == target_norm
+        if not is_target and alt < 5500:
+            continue
         if not is_target and is_known_not_jet(plane_type):
             continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
@@ -274,11 +276,11 @@ if st.button("Calculate"):
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
     st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')} - actual route string")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, route MUST end in SEA or be close + heading to {wp_name}")
+    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, route MUST end in SEA, alt >= 5500 ft")
     for i, r in enumerate(rows[:50]):
         mark = " <-- YOU" if r["is_target"] else ""
         passed_txt = " - PASSED" if r["passed"] else ""
-        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] {r.get('plan','')} - PM {r['pm_dist']:.1f} NM to {wp_name} [{r['pm_state']}, direct {r['dist_wp']:.1f} NM]{passed_txt}, {r['speed']:.0f} kts, ETA {r['eta_wp']:.1f} min{mark}")
+        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] {r.get('plan','')} - PM {r['pm_dist']:.1f} NM to {wp_name} [{r['pm_state']}, direct {r['dist_wp']:.1f} NM]{passed_txt}, {r['speed']:.0f} kts, {r['alt']:.0f} ft, ETA {r['eta_wp']:.1f} min{mark}")
     if target_idx == 0:
         st.success(f"You are #1 to {wp_name}, no traffic ahead. Maintain speed.")
     else:
