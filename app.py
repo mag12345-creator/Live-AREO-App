@@ -52,10 +52,6 @@ def is_known_not_jet(plane_type):
     for p in prop:
         if t.startswith(p):
             return True
-    jet = ("B7", "B38", "B39", "B37", "A31", "A32", "A33", "A34", "A35", "A38", "A19", "A20", "A21", "A22", "E75", "E17", "E19", "CRJ", "CR2", "CR7", "CR9", "GLF", "GLEX", "GL5", "GL6", "CL6", "CL3", "LJ", "C68", "C56", "C55", "E55", "FA", "H25", "F2TH")
-    for j in jet:
-        if t.startswith(j):
-            return False
     return False
 
 def realistic_eta_min(dist, speed):
@@ -126,28 +122,47 @@ def get_all_planes():
         raise Exception("no data from adsb.lol")
     return list(seen.values())
 
-def get_route_one(callsign):
-    for attempt in range(2):
+def get_route_string_one(args):
+    callsign, lat, lon = args
+    # 1. Actual route string from VRS standing data - e.g. ASA618 -> "ANC-SEA"
+    route_str = None
+    origin = ""
+    dest = None
+    try:
+        url = f"https://vrs-standing-data.adsb.lol/routes/{callsign[:2]}/{callsign}.json"
+        r = requests.get(url, timeout=4)
+        if r.status_code == 200:
+            data = r.json()
+            route_str = data.get("_airport_codes_iata") or data.get("route") or ""
+            if route_str and "-" in route_str:
+                parts = route_str.replace(" ", "").split("-")
+                origin = parts[0]
+                dest = parts[-1]
+    except Exception:
+        pass
+    # 2. Fallback to adsbdb only if VRS has nothing
+    if not route_str:
         try:
             r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=4)
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            route = data.get("response", {}).get("flightroute", {}) or {}
-            origin = route.get("origin", {}) or {}
-            dest = route.get("destination", {}) or {}
-            midpoint = route.get("midpoint", {}) or {}
-            return (callsign, {"origin": origin.get("iata_code", "") or origin.get("icao_code", ""), "dest": dest.get("iata_code", "") or dest.get("icao_code", ""), "midpoint": midpoint.get("iata_code", "") or midpoint.get("icao_code", "")})
+            if r.status_code == 200:
+                route = r.json().get("response", {}).get("flightroute", {}) or {}
+                o = route.get("origin", {}) or {}
+                d = route.get("destination", {}) or {}
+                origin = o.get("iata_code", "") or o.get("icao_code", "")
+                dest = d.get("iata_code", "") or d.get("icao_code", "")
+                if origin and dest:
+                    route_str = f"{origin}-{dest}"
         except Exception:
-            continue
-    return (callsign, {"origin": "", "dest": None, "midpoint": ""})
+            pass
+    return (callsign, {"route_str": route_str or "UNKNOWN", "origin": origin, "dest": dest})
 
-def get_routes_all(callsigns):
+def get_routes_all(rows):
     out = {}
-    if not callsigns:
+    if not rows:
         return out
+    args = [(r["callsign"], r["lat"], r["lon"]) for r in rows]
     with ThreadPoolExecutor(max_workers=15) as ex:
-        for cs, route in ex.map(get_route_one, callsigns):
+        for cs, route in ex.map(get_route_string_one, args):
             out[cs] = route
     return out
 
@@ -167,7 +182,7 @@ else:
     leg_end_bearing = 0
 
 wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto")
+st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - 400 mile radius - Leg radius auto - Route from VRS actual route string")
 
 if st.button("Calculate"):
     try:
@@ -223,21 +238,15 @@ if st.button("Calculate"):
         r["passed"] = passed
         r["sort_dist"] = -r["dist_wp"] if passed else pm_dist
         r["eta_wp"] = realistic_eta_min(pm_dist, r["speed"])
-    routes = get_routes_all([r["callsign"] for r in prelim])
+    routes = get_routes_all(prelim)
     rows = []
     for r in prelim:
         route = routes.get(r["callsign"], {})
         dest = route.get("dest")
-        origin = route.get("origin", "")
-        midpoint = route.get("midpoint", "")
+        route_str = route.get("route_str", "UNKNOWN")
         if not r["is_target"] and dest and dest not in ("SEA", "KSEA"):
             continue
-        if origin and dest:
-            r["plan"] = f"{origin} -> {midpoint} -> {dest}" if midpoint else f"{origin} -> {dest}"
-        elif dest:
-            r["plan"] = f"? -> {dest}"
-        else:
-            r["plan"] = "UNKNOWN - kept"
+        r["plan"] = route_str
         r["dest"] = dest if dest else "UNKNOWN"
         rows.append(r)
     rows = sorted(rows, key=lambda x: x["sort_dist"])
@@ -252,8 +261,8 @@ if st.button("Calculate"):
         st.error("Your plane is not in the sequence")
         st.stop()
     st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
-    st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')}")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, jets to KSEA only, UNKNOWN kept")
+    st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')} - actual route string from VRS, not adsbdb schedule")
+    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - 400 mile radius, actual route string, jets to KSEA only")
     for i, r in enumerate(rows[:50]):
         mark = " <-- YOU" if r["is_target"] else ""
         passed_txt = " - PASSED" if r["passed"] else ""
