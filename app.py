@@ -63,22 +63,24 @@ def get_all_planes():
     return r.json().get("ac", [])
 
 def get_dest_one(callsign):
-    try:
-        r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=3)
-        if r.status_code != 200:
-            return (callsign, None)
-        data = r.json()
-        route = data.get("response", {}).get("flightroute", {})
-        dest = route.get("destination", {})
-        return (callsign, dest.get("iata_code", "") or dest.get("icao_code", ""))
-    except Exception:
-        return (callsign, None)
+    for attempt in range(2):
+        try:
+            r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=4)
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            route = data.get("response", {}).get("flightroute", {})
+            dest = route.get("destination", {})
+            return (callsign, dest.get("iata_code", "") or dest.get("icao_code", ""))
+        except Exception:
+            continue
+    return (callsign, None)
 
 def get_dests_all(callsigns):
     out = {}
     if not callsigns:
         return out
-    with ThreadPoolExecutor(max_workers=30) as ex:
+    with ThreadPoolExecutor(max_workers=15) as ex:
         for cs, dest in ex.map(get_dest_one, callsigns):
             out[cs] = dest
     return out
@@ -138,11 +140,14 @@ if st.button("Calculate"):
         alt = safe_num(p.get("alt_baro"))
         plane_type = p.get("t", "") or p.get("type", "")
         is_target = cs == target_norm
+        if not is_target:
+            if alt < 1500 and speed < 80:
+                continue
+            if not is_jet(plane_type):
+                continue
         dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
         dist_wp = haversine(lat, lon, waypoint_lat, waypoint_lon)
         if dist_sea > 250 and dist_wp > 250:
-            continue
-        if not is_target and not is_jet(plane_type):
             continue
         eta = realistic_eta_min(dist_wp, speed)
         prelim.append({"callsign": cs, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "eta": eta, "is_target": is_target, "type": plane_type})
@@ -155,9 +160,9 @@ if st.button("Calculate"):
             rows.append(r)
             continue
         dest = dest_map.get(r["callsign"])
-        if dest not in ("SEA", "KSEA"):
+        if dest and dest not in ("SEA", "KSEA"):
             continue
-        r["dest"] = dest
+        r["dest"] = dest if dest else "UNKNOWN - kept"
         rows.append(r)
     rows = sorted(rows, key=lambda x: x["dist_wp"])
     target_row = None
@@ -174,12 +179,12 @@ if st.button("Calculate"):
     st.subheader(f"Sequence to {waypoint_name} (RWY {runway}) - jets to KSEA only")
     for i, r in enumerate(rows[:20]):
         mark = " <-- YOU" if r["is_target"] else ""
-        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] -> KSEA - {r['dist_wp']:.1f} NM to {waypoint_name}, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
+        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] -> {r.get('dest','?')} - {r['dist_wp']:.1f} NM to {waypoint_name}, {r['speed']:.0f} kts, ETA {r['eta']:.1f} min{mark}")
     if target_idx == 0:
         st.success(f"You are #1 to {waypoint_name}, no traffic ahead. Maintain speed.")
     else:
         leader = rows[target_idx - 1]
-        st.info(f"Ahead of you: {leader['callsign']} -> KSEA - {leader['dist_wp']:.1f} NM to {waypoint_name}, {leader['speed']:.0f} kts")
+        st.info(f"Ahead of you: {leader['callsign']} -> {leader.get('dest','?')} - {leader['dist_wp']:.1f} NM to {waypoint_name}, {leader['speed']:.0f} kts")
         st.info(f"Gap to leader: {target_row['dist_wp'] - leader['dist_wp']:.1f} NM, need {spacing} NM")
         time_gap = (spacing / max(120, leader["speed"])) * 60
         desired_eta = leader["eta"] + time_gap
