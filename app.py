@@ -2,8 +2,6 @@ import streamlit as st
 import requests
 import math
 import re
-import statistics
-from concurrent.futures import ThreadPoolExecutor
 
 st.markdown("<style>input{text-transform:uppercase}</style>", unsafe_allow_html=True)
 
@@ -15,20 +13,6 @@ def haversine(lat1, lon1, lat2, lon2):
     a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
 
-def bearing_to(lat1, lon1, lat2, lon2):
-    lat1, lon1, lat2, lon2 = map(math.radians, [lat1, lon1, lat2, lon2])
-    dlon = lon2 - lon1
-    x = math.sin(dlon) * math.cos(lat2)
-    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
-    brg = math.degrees(math.atan2(x, y))
-    return (brg + 360) % 360
-
-def heading_error(track, brg):
-    diff = abs(track - brg)
-    if diff > 180:
-        diff = 360 - diff
-    return diff
-
 def safe_num(v):
     try:
         return float(v)
@@ -37,7 +21,7 @@ def safe_num(v):
 
 def normalize_callsign(raw):
     s = raw.strip().upper()
-    mapping = {"AS": "ASA", "AA": "AAL", "DL": "DAL", "UA": "UAL", "WN": "SWA", "B6": "JBU", "NK": "NKS", "F9": "FFT", "HA": "HAL", "BA": "BAW", "VS": "VIR", "LH": "DLH", "AF": "AFR", "KL": "KLM", "EK": "UAE", "QR": "QTR", "SQ": "SIA", "CX": "CPA"}
+    mapping = {"AS": "ASA", "AA": "AAL", "DL": "DAL", "UA": "UAL", "WN": "SWA", "B6": "JBU", "NK": "NKS", "F9": "FFT", "HA": "HAL", "BA": "BAW"}
     for two, three in mapping.items():
         if s.startswith(two) and not s.startswith(three):
             rest = s[len(two):]
@@ -45,88 +29,23 @@ def normalize_callsign(raw):
                 return three + rest
     return s
 
-def is_airline_jet(callsign, plane_type):
-    if not re.match(r"^[A-Z]{3}\d{1,4}[A-Z]?$", callsign):
-        return False
-    t = str(plane_type).upper().strip()
-    if not t:
-        return False
-    if t in ("E75L", "E175", "E75", "E75S"):
-        return True
-    if t.startswith("B7") or t.startswith("B38") or t.startswith("B39") or t.startswith("B37"):
-        return True
-    if t.startswith("A31") or t.startswith("A32") or t.startswith("A33") or t.startswith("A34") or t.startswith("A35") or t.startswith("A38") or t.startswith("A19") or t.startswith("A20") or t.startswith("A21") or t.startswith("A22"):
-        return True
-    if t.startswith("E17") or t.startswith("E19"):
-        return True
-    if t.startswith("CRJ") or t.startswith("CR2") or t.startswith("CR7") or t.startswith("CR9"):
-        return True
-    return False
-
-def realistic_eta_min(dist, speed):
-    if dist > 100:
-        avg = min(speed, 320)
-    elif dist > 50:
-        avg = min(speed, 280)
-    elif dist > 25:
-        avg = min(speed, 230)
-    else:
-        avg = min(speed, 180)
-    if avg < 100:
-        avg = 100
-    return (dist / avg) * 60 * 1.25
-
-def auto_leg_radius(rows, wp_lat, wp_lon):
-    candidates = []
-    for r in rows:
-        if r["is_target"]:
-            continue
-        dist_wp = r["dist_wp"]
-        if dist_wp < 15 or dist_wp > 50:
-            continue
-        brg_wp = bearing_to(r["lat"], r["lon"], wp_lat, wp_lon)
-        err = heading_error(r["track"], brg_wp)
-        if err > 60:
-            candidates.append(dist_wp)
-    if len(candidates) >= 2:
-        return statistics.median(candidates), len(candidates)
-    if len(candidates) == 1:
-        return candidates[0], 1
-    return 28.0, 0
-
-def point_merge_distance(lat, lon, wp_lat, wp_lon, leg_radius, leg_end_bearing):
-    dist_wp = haversine(lat, lon, wp_lat, wp_lon)
-    if dist_wp < leg_radius - 5:
-        return dist_wp, "DIRECT TO MERGE"
-    if dist_wp > leg_radius + 10:
-        return dist_wp, "OUTSIDE - TO LEG"
-    brg_from_wp = bearing_to(wp_lat, wp_lon, lat, lon)
-    angle_to_end = abs(brg_from_wp - leg_end_bearing)
-    if angle_to_end > 180:
-        angle_to_end = 360 - angle_to_end
-    arc_remaining = math.radians(angle_to_end) * leg_radius
-    return arc_remaining + leg_radius, "ON LEG"
-
 def get_all_planes():
     r = requests.get("https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250", timeout=10)
     return r.json().get("ac", [])
 
 def get_route_one(callsign):
-    for attempt in range(2):
-        try:
-            r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=4)
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            route = data.get("response", {}).get("flightroute", {}) or {}
-            origin = route.get("origin", {}) or {}
-            dest = route.get("destination", {}) or {}
-            midpoint = route.get("midpoint", {}) or {}
-            return (callsign, {"origin": origin.get("iata_code", "") or origin.get("icao_code", ""), "dest": dest.get("iata_code", "") or dest.get("icao_code", ""), "midpoint": midpoint.get("iata_code", "") or midpoint.get("icao_code", "")})
-        except Exception:
-            continue
-    return (callsign, {"origin": "", "dest": None, "midpoint": ""})
+    try:
+        r = requests.get(f"https://api.adsbdb.com/v0/callsign/{callsign}", timeout=4)
+        if r.status_code != 200:
+            return (callsign, {"origin": "", "dest": "?"})
+        route = r.json().get("response", {}).get("flightroute", {}) or {}
+        origin = route.get("origin", {}) or {}
+        dest = route.get("destination", {}) or {}
+        return (callsign, {"origin": origin.get("iata_code", "") or origin.get("icao_code", ""), "dest": dest.get("iata_code", "") or dest.get("icao_code", "")})
+    except Exception:
+        return (callsign, {"origin": "", "dest": "?"})
 
+from concurrent.futures import ThreadPoolExecutor
 def get_routes_all(callsigns):
     out = {}
     if not callsigns:
@@ -136,46 +55,23 @@ def get_routes_all(callsigns):
             out[cs] = route
     return out
 
-SEA_LAT, SEA_LON = 47.450, -122.309
-GRIFY_LAT, GRIFY_LON, GRIFY_ALT, GRIFY_SPEED = 47.769, -122.402, 6000, 210
-LORIE_LAT, LORIE_LON, LORIE_ALT, LORIE_SPEED = 47.198, -122.313, 5000, 210
+GRIFY = (47.769, -122.402)
+LORIE = (47.198, -122.313)
+SEA = (47.450, -122.309)
 
-callsign = st.text_input("Your Aircraft Callsign").upper()
-runway = st.selectbox("Landing Runway", ["16", "34"])
-spacing = st.number_input("Spacing Needed (NM)", value=5.0)
+callsign = st.text_input("Your Callsign").upper()
+runway = st.selectbox("Runway", ["16", "34"])
 
 if runway == "16":
-    wp_lat, wp_lon, wp_name, wp_alt, wp_speed = GRIFY_LAT, GRIFY_LON, "GRIFY", GRIFY_ALT, GRIFY_SPEED
-    leg_end_bearing = 180
+    wp_lat, wp_lon, wp_name = GRIFY[0], GRIFY[1], "GRIFY"
 else:
-    wp_lat, wp_lon, wp_name, wp_alt, wp_speed = LORIE_LAT, LORIE_LON, "LORIE", LORIE_ALT, LORIE_SPEED
-    leg_end_bearing = 0
-
-wp_to_sea = haversine(wp_lat, wp_lon, SEA_LAT, SEA_LON)
-st.info(f"Landing RWY {runway} - Merge Point {wp_name} to SEA {wp_to_sea:.1f} NM - {wp_name} {wp_alt} ft at {wp_speed} kts - Leg radius auto-detected")
+    wp_lat, wp_lon, wp_name = LORIE[0], LORIE[1], "LORIE"
 
 if st.button("Calculate"):
-    try:
-        all_planes = get_all_planes()
-    except Exception:
-        st.error("Could not reach adsb.lol, press Calculate again")
-        st.stop()
+    planes = get_all_planes()
     target_norm = normalize_callsign(callsign)
-    target_plane = None
-    for p in all_planes:
-        if str(p.get("flight", "")).strip().upper() == target_norm:
-            target_plane = p
-            break
-    if target_plane is None:
-        st.error(f"Could not find {target_norm} - found {len(all_planes)} planes within 250 NM")
-        st.stop()
-    t_lat = target_plane.get("lat")
-    t_lon = target_plane.get("lon")
-    if t_lat is None or t_lon is None:
-        st.error("Your plane has no position right now")
-        st.stop()
-    prelim = []
-    for p in all_planes:
+    rows = []
+    for p in planes:
         cs = str(p.get("flight", "")).strip().upper()
         if not cs:
             continue
@@ -185,78 +81,27 @@ if st.button("Calculate"):
             continue
         speed = safe_num(p.get("gs"))
         alt = safe_num(p.get("alt_baro"))
-        track = safe_num(p.get("track"))
-        plane_type = p.get("t", "") or p.get("type", "")
-        is_target = cs == target_norm
-        if not is_target:
-            if alt < 1500 and speed < 80:
-                continue
-            if not is_airline_jet(cs, plane_type):
-                continue
-        dist_sea = haversine(lat, lon, SEA_LAT, SEA_LON)
+        plane_type = p.get("t", "") or p.get("type", "") or "?"
         dist_wp = haversine(lat, lon, wp_lat, wp_lon)
-        if dist_sea > 250 and dist_wp > 250:
+        dist_sea = haversine(lat, lon, SEA[0], SEA[1])
+        if dist_wp > 100:
             continue
-        prelim.append({"callsign": cs, "lat": lat, "lon": lon, "track": track, "dist_sea": dist_sea, "dist_wp": dist_wp, "alt": alt, "speed": speed, "is_target": is_target, "type": plane_type})
-    leg_radius, n_leg = auto_leg_radius(prelim, wp_lat, wp_lon)
-    st.info(f"Auto leg radius: {leg_radius:.1f} NM - found from {n_leg} plane(s) on the leg. If 0, using default 28 NM.")
-    for r in prelim:
-        pm_dist, pm_state = point_merge_distance(r["lat"], r["lon"], wp_lat, wp_lon, leg_radius, leg_end_bearing)
-        if runway == "16":
-            passed = r["lat"] < wp_lat and pm_state == "DIRECT TO MERGE"
-        else:
-            passed = r["lat"] > wp_lat and pm_state == "DIRECT TO MERGE"
-        r["pm_dist"] = pm_dist
-        r["pm_state"] = pm_state
-        r["passed"] = passed
-        r["sort_dist"] = -r["dist_wp"] if passed else pm_dist
-        r["eta_wp"] = realistic_eta_min(pm_dist, r["speed"])
-    routes = get_routes_all([r["callsign"] for r in prelim])
-    rows = []
-    for r in prelim:
+        rows.append({"callsign": cs, "type": plane_type, "dist_wp": dist_wp, "dist_sea": dist_sea, "speed": speed, "alt": alt, "is_target": cs == target_norm})
+    routes = get_routes_all([r["callsign"] for r in rows])
+    for r in rows:
         route = routes.get(r["callsign"], {})
-        dest = route.get("dest")
-        origin = route.get("origin", "")
-        midpoint = route.get("midpoint", "")
-        if not r["is_target"] and dest and dest not in ("SEA", "KSEA"):
-            continue
-        if origin and dest:
-            r["plan"] = f"{origin} -> {midpoint} -> {dest}" if midpoint else f"{origin} -> {dest}"
-        elif dest:
-            r["plan"] = f"? -> {dest}"
-        else:
-            r["plan"] = "UNKNOWN"
-        r["dest"] = dest if dest else "UNKNOWN"
-        rows.append(r)
-    rows = sorted(rows, key=lambda x: x["sort_dist"])
-    target_row = None
+        r["plan"] = f"{route.get('origin','?')} -> {route.get('dest','?')}"
+    rows = sorted(rows, key=lambda x: x["dist_wp"])
     target_idx = -1
     for i, r in enumerate(rows):
         if r["is_target"]:
-            target_row = r
             target_idx = i
             break
-    if target_row is None:
-        st.error("Your plane is not in the sequence")
-        st.stop()
-    st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, Point Merge {target_row['pm_dist']:.1f} NM to {wp_name} ({target_row['pm_state']}, direct {target_row['dist_wp']:.1f} NM), {target_row['alt']:.0f} ft, {target_row['speed']:.0f} kts, ETA {target_row['eta_wp']:.1f} min")
-    st.info(f"Your flight plan: {target_row.get('plan','UNKNOWN')}")
-    st.subheader(f"Sequence to {wp_name} (RWY {runway}) - Point Merge distance, closest first")
-    for i, r in enumerate(rows[:20]):
-        mark = " <-- YOU" if r["is_target"] else ""
-        passed_txt = " - PASSED" if r["passed"] else ""
-        st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] {r.get('plan','')} - PM {r['pm_dist']:.1f} NM to {wp_name} [{r['pm_state']}, direct {r['dist_wp']:.1f} NM]{passed_txt}, {r['speed']:.0f} kts, ETA {r['eta_wp']:.1f} min{mark}")
-    if target_idx == 0:
-        st.success(f"You are #1 to {wp_name}, no traffic ahead. Maintain speed.")
+    if target_idx == -1:
+        st.error(f"Could not find {target_norm} in 100 NM of {wp_name}. It may be further out.")
     else:
-        leader = rows[target_idx - 1]
-        gap = abs(target_row["sort_dist"] - leader["sort_dist"])
-        st.info(f"Ahead of you: {leader['callsign']} {leader.get('plan','')} - PM {leader['pm_dist']:.1f} NM to {wp_name} [{leader['pm_state']}], {leader['speed']:.0f} kts")
-        st.info(f"Gap to leader: {gap:.1f} NM Point Merge distance, need {spacing} NM")
-        time_gap = (spacing / max(120, leader["speed"])) * 60
-        desired_eta = leader["eta_wp"] + time_gap
-        req = target_row["pm_dist"] / (desired_eta / 60) if desired_eta > 0 else 453
-        if req > 453:
-            st.warning(f"Too close behind {leader['callsign']} for speed alone, need vectors / stay on leg longer.")
-        else:
-            st.success(f"Fly at {req:.0f} kts to stay {spacing} NM behind {leader['callsign']} to {wp_name}")
+        st.info(f"{target_norm}: #{target_idx+1} to {wp_name}, {rows[target_idx]['dist_wp']:.1f} NM to {wp_name}")
+    st.subheader(f"ALL aircraft within 100 NM of {wp_name} - sorted by DIRECT DISTANCE TO {wp_name} - NO FILTERS")
+    for i, r in enumerate(rows):
+        mark = " <-- YOU" if r["is_target"] else ""
+        st.text(f"{i+1}. {r['callsign']} [{r['type']}] {r['plan']} - {r['dist_wp']:.1f} NM to {wp_name}, {r['dist_sea']:.1f} NM to SEA, {r['speed']:.0f} kts, {r['alt']:.0f} ft{mark}")
