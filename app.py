@@ -306,14 +306,19 @@ if st.button("Calculate"):
         time_gap_needed = (spacing / max(120, leader["speed"])) * 60
         st.info(f"Ahead of you: {leader['callsign']} {leader.get('plan','')} - PM {leader['pm_dist']:.1f} NM to {wp_name} [{leader['pm_state']}], {leader['speed']:.0f} kts, ETA {leader['eta_wp']:.1f} min")
         st.info(f"Gap to leader: {gap:.1f} NM Point Merge, need {spacing} NM - ETA gap {eta_gap:.1f} min, need {time_gap_needed:.1f} min")
-        if gap >= spacing and eta_gap >= time_gap_needed:
-            st.success(f"You are {gap:.1f} NM behind {leader['callsign']}, already spaced. Maintain speed, no slowdown needed.")
+        # BREAK RULE: if leader is far ahead, you are in a break. Do not catch up. Do not consider anyone behind you.
+        # Only the plane directly ahead matters, and only if you will actually catch it.
+        is_break = gap > 30 or eta_gap > 8
+        if is_break:
+            st.success(f"Break in sequence - {leader['callsign']} is {gap:.1f} NM / {eta_gap:.1f} min ahead. You are in the gap. Maintain speed, do NOT speed up to catch up, and ignore anyone behind you.")
+        elif gap >= spacing and eta_gap >= time_gap_needed:
+            st.success(f"You are {gap:.1f} NM behind {leader['callsign']}, already spaced. Maintain speed.")
         else:
             desired_eta = leader["eta_wp"] + time_gap_needed
             req = target_row["pm_dist"] / (desired_eta / 60) if desired_eta > 0 else 453
             if req > 453 or req > target_row["speed"]:
-                st.warning(f"You will catch {leader['callsign']} - need vectors / stay on leg longer, speed alone will not fix it.")
+                st.warning(f"You will catch {leader['callsign']} before {wp_name} - need vectors / stay on leg longer, speed alone will not fix it.")
             elif req < 120:
                 st.warning(f"Slow to minimum clean speed, you will still catch {leader['callsign']} - ask for vectors / leg extension.")
             else:
-                st.success(f"Fly at {req:.0f} kts to stay {spacing} NM behind {leader['callsign']} to {wp_name}")
+                st.success(f"Fly at {req:.0f} kts to stay {spacing} NM behind {leader['callsign']} to {wp_name} - this is only for the plane ahead, never for anyone behind you.")
