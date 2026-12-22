@@ -143,6 +143,21 @@ def point_merge_distance(lat, lon, wp_lat, wp_lon, leg_radius, leg_end_bearing):
     arc_remaining = math.radians(angle_to_end) * leg_radius
     return arc_remaining + leg_radius, "ON LEG"
 
+def has_passed_merge(lat, lon, track, wp_lat, wp_lon, runway, pm_state):
+    if pm_state != "DIRECT TO MERGE":
+        return False
+    lon_close = abs(lon - wp_lon) < 0.15
+    if not lon_close:
+        return False
+    if runway == "16":
+        south_of = lat < wp_lat
+        going_south = 150 <= track <= 210
+        return south_of and going_south
+    else:
+        north_of = lat > wp_lat
+        going_north = track >= 330 or track <= 30
+        return north_of and going_north
+
 def get_all_planes():
     urls = [
         "https://api.adsb.lol/v2/lat/47.6/lon/-122.3/dist/250",
@@ -279,13 +294,9 @@ if st.button("Calculate"):
     st.info(f"Auto leg radius: {leg_radius:.1f} NM from {n_leg} plane(s) on the leg - capped 22 to 32 NM, if 0, using 28 NM default")
     for r in prelim:
         pm_dist, pm_state = point_merge_distance(r["lat"], r["lon"], wp_lat, wp_lon, leg_radius, leg_end_bearing)
-        if runway == "16":
-            passed = r["lat"] < wp_lat and pm_state == "DIRECT TO MERGE"
-        else:
-            passed = r["lat"] > wp_lat and pm_state == "DIRECT TO MERGE"
         r["pm_dist"] = pm_dist
         r["pm_state"] = pm_state
-        r["passed"] = passed
+        r["passed"] = has_passed_merge(r["lat"], r["lon"], r["track"], wp_lat, wp_lon, runway, pm_state)
         r["sort_dist"] = pm_dist
         r["eta_wp"] = realistic_eta_min(pm_dist, r["speed"])
         r["err_wp"] = heading_error(r["track"], bearing_to(r["lat"], r["lon"], wp_lat, wp_lon))
@@ -333,7 +344,7 @@ if st.button("Calculate"):
             break
     if target_row is None:
         if any(r["is_target"] for r in passed_rows):
-            st.success("You already passed GRIFY / LORIE, you are on final to SEA. No more sequencing to the merge point.")
+            st.success("You already passed GRIFY / LORIE going directly south / north, you are on final to SEA. No more sequencing to the merge point.")
             st.stop()
         st.error("Your plane is not in the sequence")
         st.stop()
@@ -344,7 +355,7 @@ if st.button("Calculate"):
         mark = " <-- YOU" if r["is_target"] else ""
         st.text(f"{i+1}. {r['callsign']} [{r.get('type','')}] {r.get('plan','')} - PM {r['pm_dist']:.1f} NM to {wp_name} [{r['pm_state']}, direct {r['dist_wp']:.1f} NM], {r['speed']:.0f} kts, {r['alt']:.0f} ft, ETA {r['eta_wp']:.1f} min{mark}")
     if passed_rows:
-        st.text(f"Already passed {wp_name} / on final, not counted in sequence: {', '.join([p['callsign'] for p in passed_rows])}")
+        st.text(f"Already passed {wp_name} going directly south / north, on final, not counted in sequence: {', '.join([p['callsign'] for p in passed_rows])}")
     if target_idx == 0:
         st.success(f"You are #1 to {wp_name}, no traffic ahead. Maintain speed.")
     else:
